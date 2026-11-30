@@ -1,0 +1,57 @@
+LAN SURVIVAL - playing together (2-8 players, on a LAN or over the internet)
+=================================================================
+
+OPTION A - PLAY IN THE BROWSER (nothing to install)
+   Over the internet: the host runs  tools/host_website_game.sh --tunnel  and sends a link like
+        https://some-words.trycloudflare.com/?join=some-words.trycloudflare.com&code=KA4R6
+   Open it anywhere, type a name, click JOIN GAME. No warning, nothing to install.
+   Desktop players: JOIN GAME, address = some-words.trycloudflare.com, room code = KA4R6.
+
+   On a LAN: the host runs  tools/host_website_game.sh  and sends everyone a link like
+        https://192.168.0.47:8443/?join=192.168.0.47
+   Open it in Chrome / Firefox / Edge / Safari. The first time, the browser warns
+   about the host's self-signed certificate: click "Advanced" -> "Proceed"
+   (Chrome/Edge) or "Advanced" -> "Accept the Risk" (Firefox). Then type a name
+   and click JOIN GAME (the address is pre-filled). Keyboard required.
+   With  tools/host_website_game.sh --tunnel  the link works over the internet.
+
+OPTION B - DOWNLOAD (works offline from any web server)
+   NO INSTALLATION NEEDED. Just run the file for your system:
+      Windows:  LAN-Survival.exe
+      Linux:    LAN-Survival-Linux   (make it executable: right-click > Properties >
+                                      Permissions > "Executable as Program",
+                                      or in a terminal:  chmod +x LAN-Survival-Linux )
+      macOS:    unzip LAN-Survival-macOS.zip, right-click "LAN Survival.app" > Open
+
+   1) THE HOST (one person): start the game, type a name, click HOST GAME.
+      Your LAN address is shown at the bottom-left of the menu, e.g.
+      "Your LAN IP: 192.168.1.50". Tell that number to your friends.
+      If a firewall prompt appears, click Allow (private networks).
+   2) EVERYONE ELSE: start the game (or the website), type a name, click JOIN GAME,
+      enter the host's address (e.g. 192.168.1.50), leave the port as 7777, click
+      JOIN GAME again. You appear at the beach camp.
+      Desktop players and browser players can mix freely in the same game.
+
+3) SURVIVE
+   Gather wood and stone by hand, craft a Wooden Axe and a Stone Pickaxe (Tab), build
+   walls, a door and a campfire before 20:00 - then the zombies come. Cook meat at
+   the campfire, drink at the water's edge. Hunger and thirst drop over time.
+
+CONTROLS
+   WASD / arrows .... move            E ......... interact (chop, mine, open, cook, drink)
+   Left click / Space  use selected item (attack / eat / place)      Right click ... consume item
+   1-8 / mouse wheel  hotbar          Tab / I / C  inventory + crafting
+   Enter / T ......... chat           Q ......... drop item          Esc .......... menu
+
+TROUBLESHOOTING
+   - Windows shows "Windows protected your PC": the file is unsigned. Click "More info" > "Run anyway".
+   - macOS: the app is unsigned. Right-click the app > Open. If it still refuses, open Terminal, type
+     "xattr -cr " (with a space), drag the app into the Terminal window and press Enter.
+   - "Could not connect" / browser page loads but JOIN fails: everyone must be on the same
+     router / Wi-Fi, and the host's firewall must allow TCP port 7777. Guest / public
+     Wi-Fi often blocks players from seeing each other.
+   - Browser says "Secure Context ... use HTTPS": open the link exactly as the host
+     sent it (https://). The scripts serve HTTPS; plain http:// only works for
+     localhost on your own PC.
+   - If the host leaves, everyone returns to the menu. Host again to start a new island
+     (or type the same "World seed" to get the same island again).
