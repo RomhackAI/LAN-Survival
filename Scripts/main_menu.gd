@@ -48,10 +48,12 @@ func _setup_web() -> void:
 	var page_host := _js("window.location.hostname")
 	if params.has("join"):
 		ip_edit.text = str(params["join"])
-	elif not page_host.begins_with("127.") and page_host != "localhost":
-		ip_edit.text = page_host          # the site itself relays the game
+	elif Network.is_ipv4(page_host) and not page_host.begins_with("127."):
+		ip_edit.text = page_host          # served by tools/website_server.py on a LAN PC: that PC also relays the game
 	if _js("window.location.protocol") == "https:" and ip_edit.text == page_host and not params.has("port"):
 		port_edit.text = _js("window.location.port")   # the game is relayed on the page's port
+	if not params.has("join") and ip_edit.text.strip_edges() in ["", "127.0.0.1"]:
+		ip_edit.placeholder_text = "Game address from the host (e.g. wss://words-here.trycloudflare.com)"
 	if params.has("name"):
 		name_edit.text = Network.clean_name(str(params["name"]))
 	if params.has("port"):

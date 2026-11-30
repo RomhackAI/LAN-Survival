@@ -5,6 +5,8 @@
 #
 #   tools/host_website_game.sh [--seed=4242] [--time=20]      LAN only (HTTPS, self-signed)
 #   tools/host_website_game.sh --tunnel [--seed=4242]         ANYWHERE: public https link via Cloudflare
+#   tools/host_website_game.sh --tunnel --site=https://lan-s.rhack.workers.dev
+#         ... also prints a join link for a permanently hosted website (see README: Cloudflare Workers)
 #
 # --tunnel needs `cloudflared` (https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/).
 # A public game gets a random room code; only people with the link can join.
@@ -12,11 +14,13 @@ set -u
 cd "$(dirname "$0")/.."
 TUNNEL=0
 CODE=""
+SITE=""
 GAME_ARGS=()
 for a in "$@"; do
   case "$a" in
     --tunnel) TUNNEL=1 ;;
     --code=*) CODE="${a#--code=}" ;;
+    --site=*) SITE="${a#--site=}" ;;
     *) GAME_ARGS+=("$a") ;;
   esac
 done
@@ -67,9 +71,13 @@ if [ "$TUNNEL" -eq 1 ]; then
   else
     HOST_NAME="${URL#https://}"
     echo "======================================================================"
+    if [ -n "$SITE" ]; then
+      echo "  Permanent website + this session's game - anyone, anywhere:"
+      echo "        ${SITE%/}/?join=wss://${HOST_NAME}&code=${CODE}"
+    fi
     echo "  Anyone, anywhere, with this link plays in a browser:"
-    echo "        ${URL}/?join=${HOST_NAME}&code=${CODE}"
-    echo "  Room code: ${CODE}   (desktop players: JOIN GAME, address ${HOST_NAME}, code ${CODE})"
+    echo "        ${URL}/?join=wss://${HOST_NAME}&code=${CODE}"
+    echo "  Room code: ${CODE}   (desktop players: JOIN GAME, address wss://${HOST_NAME}, code ${CODE})"
     echo "  You on this PC (no detour through the internet):"
     echo "        http://localhost:${WEB_PORT}/?join=localhost&code=${CODE}"
     echo "  (logs: build/tunnel.log, build/website.log, build/server.log - Ctrl+C stops all)"

@@ -32,6 +32,24 @@ for a permanent address use a named Cloudflare tunnel or classic port forwarding
 
 ![Playing over the internet in a browser](docs/screenshot_browser_internet.png)
 
+**Permanent website on Cloudflare (optional, set up):** the browser build is also deployed as a Cloudflare
+Worker → **https://lan-s.rhack.workers.dev**. Then the website link never changes; only the game address
+does, per session:
+
+```bash
+tools/host_website_game.sh --tunnel --site=https://lan-s.rhack.workers.dev
+# prints: https://lan-s.rhack.workers.dev/?join=wss://words-here.trycloudflare.com&code=AB12X
+```
+
+How it works: `wrangler.jsonc` + `worker.js` deploy the `public/` folder (regenerate with
+`tools/publish_website.sh` after `tools/export_builds.sh`). The engine file is stored gzipped
+(44 MB → 9 MB) because Cloudflare limits assets to 25 MB; `worker.js` serves it with
+`Content-Encoding: gzip` (and `encodeBody: "manual"`, or the runtime would compress it twice).
+Pushing to GitHub triggers the Cloudflare build (`npx wrangler deploy`), or run that locally.
+The game *server* still runs on your PC - Cloudflare only hosts the client.
+
+![The permanent Cloudflare site joined to a game](docs/screenshot_cloudflare_site.png)
+
 On a LAN you have three more ways to get everyone into the same game (they can be mixed freely):
 
 **1. Browser – nobody installs anything (recommended for a LAN party)**
@@ -138,6 +156,7 @@ LAN-Survival/
     ├── lan_test.sh            headless 1 host + N clients network test
     ├── export_builds.sh       standalone Linux / Windows / macOS / Web builds -> dist/ (+ HOW_TO_PLAY.txt)
     ├── host_website_game.sh   dedicated game server + website in one command; --tunnel = public link + room code
+    ├── publish_website.sh     build/web -> public/ (gzipped engine) for the Cloudflare Worker (wrangler.jsonc, worker.js)
     ├── website_server.py      HTTPS website + game WebSocket relay for the browser build
     ├── serve_website.sh       runs website_server.py and prints the join link
     └── web_test.py            headless-Firefox test of the browser build (needs geckodriver)

@@ -6,6 +6,8 @@ OPTION A - PLAY IN THE BROWSER (nothing to install)
         https://some-words.trycloudflare.com/?join=some-words.trycloudflare.com&code=KA4R6
    Open it anywhere, type a name, click JOIN GAME. No warning, nothing to install.
    Desktop players: JOIN GAME, address = some-words.trycloudflare.com, room code = KA4R6.
+   (The website itself is also permanently hosted at https://lan-s.rhack.workers.dev - the
+   host's --site= option prints a link that uses it.)
 
    On a LAN: the host runs  tools/host_website_game.sh  and sends everyone a link like
         https://192.168.0.47:8443/?join=192.168.0.47

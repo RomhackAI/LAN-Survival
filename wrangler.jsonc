@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Must match the Worker's name in the Cloudflare dashboard (Workers Builds deploys to it).
+  "name": "lan-s",
+  "main": "worker.js",
+  "compatibility_date": "2026-10-01",
+  "assets": {
+    "directory": "./public",          // tools/publish_website.sh regenerates this from build/web
+    "binding": "ASSETS",
+    "run_worker_first": ["/index.wasm"]   // only the gzipped engine goes through worker.js
+  }
+}

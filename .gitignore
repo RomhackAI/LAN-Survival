@@ -15,3 +15,7 @@ tools/icons_sheet.png
 # Exported builds
 build/
 dist/
+
+# Cloudflare / wrangler
+node_modules/
+.wrangler/

@@ -94,11 +94,25 @@ func web_adjust_url(url: String, address: String) -> String:
 		return url
 	if url.begins_with("ws://"):
 		url = "wss://" + url.substr(5)
+	var page_host := web_eval("window.location.hostname")
 	var bare_host := not address.contains("://") and address.count(":") == 0
-	if bare_host and address == web_eval("window.location.hostname"):
+	if bare_host and address == page_host and is_ipv4(address):
+		# the LAN website relay: the game lives on the page's own port
 		var page_port := web_eval("window.location.port")
 		url = "wss://%s%s" % [address, ":" + page_port if page_port != "" else ""]
+	elif bare_host and not is_ipv4(address):
+		url = "wss://%s" % address      # a hostname (e.g. a Cloudflare tunnel): TLS on the default port
 	return url
+
+
+static func is_ipv4(s: String) -> bool:
+	var parts := s.split(".")
+	if parts.size() != 4:
+		return false
+	for p in parts:
+		if not p.is_valid_int() or int(p) < 0 or int(p) > 255:
+			return false
+	return true
 
 
 ## Evaluate JavaScript in the browser page (returns "" outside web builds).
