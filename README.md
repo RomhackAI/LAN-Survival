@@ -91,6 +91,23 @@ Templates → Download*).
 **3. From the Godot editor** – open the project, F5. *Debug → Customize Run Instances* lets
 you test two players on one PC.
 
+## Public or private games
+
+When you press **HOST GAME** the game asks who may join:
+
+| Choice | What happens |
+|---|---|
+| **PUBLIC** | The game is **listed in everyone's server browser** (the *PUBLIC GAMES* list in the main menu). Players double-click it to join - no address, no code. LAN games are only shown to people on the same network; games published through a tunnel are shown to everyone. |
+| **PRIVATE** | Nothing is listed. A **room code** is generated for you; the in-game menu (Esc → *Your game*) shows the code and address with a **Copy invite** button. |
+
+The registry that powers the list is `lobby.js` on the Cloudflare Worker: hosts register
+every 15 s and entries expire a minute after the host disappears, so the list is always current.
+Private games never contact it. Scripts: `tools/host_website_game.sh --public` (LAN) or
+`--tunnel --public` (whole internet).
+
+![Host dialog](docs/screenshot_host_dialog.png)
+![Server browser in the browser build](docs/screenshot_server_browser.png)
+
 ## Controls
 
 | Key | Action |
@@ -109,7 +126,7 @@ you test two players on one PC.
 
 | Feature | Details |
 |---|---|
-| **Multiplayer** | Godot high-level multiplayer over **WebSocket** (TCP 7777) so browsers and desktop builds share one host; up to 8 players; join by IP, by link or through a Cloudflare tunnel (internet); room codes; chat; player list; dedicated server mode |
+| **Multiplayer** | Godot high-level multiplayer over **WebSocket** (TCP 7777) so browsers and desktop builds share one host; up to 8 players; **public games with a server browser** or **private games with room codes**; join by IP, link, tunnel (internet) or from the list; chat; player list; dedicated server mode |
 | **Host authoritative** | The host owns inventories, stats, gathering, crafting, building, enemies and the clock. Clients send requests and render broadcasts. |
 | **Procedural island** | Noise height-map island with beaches, forests, mountains & snow, lakes and rivers, 3 abandoned camps, 3 ruined buildings with loot, a safe spawn camp. Reachable-by-foot guaranteed. Seeded (enter a seed in the menu to replay an island). |
 | **Gathering** | Oak / pine trees (wood, leaves), rocks & boulders (stone), iron deposits (need a pickaxe), berry bushes (regrow after 90 s) |
@@ -126,6 +143,8 @@ you test two players on one PC.
 ```
 LAN-Survival/
 ├── project.godot            Godot 4.4 project (1280x720, input map, autoloads)
+├── wrangler.jsonc, worker.js, lobby.js   Cloudflare Worker: website + public-game registry (Durable Object)
+├── public/                 browser build as deployed (gzipped engine) - regenerate with tools/publish_website.sh
 ├── Scenes/
 │   ├── Main.tscn            entry point: swaps between menu and world
 │   ├── World.tscn           tilemap, entities (y-sorted), day/night, UI
@@ -157,6 +176,7 @@ LAN-Survival/
     ├── export_builds.sh       standalone Linux / Windows / macOS / Web builds -> dist/ (+ HOW_TO_PLAY.txt)
     ├── host_website_game.sh   dedicated game server + website in one command; --tunnel = public link + room code
     ├── publish_website.sh     build/web -> public/ (gzipped engine) for the Cloudflare Worker (wrangler.jsonc, worker.js)
+    ├── lobby_test.sh          host lists a public game, a client joins it from the server browser, host leaves
     ├── website_server.py      HTTPS website + game WebSocket relay for the browser build
     ├── serve_website.sh       runs website_server.py and prints the join link
     └── web_test.py            headless-Firefox test of the browser build (needs geckodriver)

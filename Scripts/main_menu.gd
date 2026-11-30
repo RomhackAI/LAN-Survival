@@ -1,5 +1,6 @@
 extends Control
-## Main menu: name, host, join (IP + port), optional world seed, settings, exit.
+## Main menu: name, host (public / private), join (IP + port, room code),
+## server browser for public games, optional world seed, settings, exit.
 ##
 ## Browser build: a browser tab cannot listen on a port, so HOST is hidden.
 ## The join address is pre-filled from the page address (if the website is
@@ -11,7 +12,13 @@ signal host_requested
 signal join_requested(ip: String, port: int)
 
 var is_web := false
+var _autojoin_lobby := false
+var _joining_lobby := false
+var _lobby_timer: Timer = null
 
+@onready var host_dialog: Control = $HostDialog
+@onready var lobby_list: ItemList = $Center/LobbyPanel/Box/List
+@onready var lobby_status: Label = $Center/LobbyPanel/Box/Status
 @onready var name_edit: LineEdit = $Center/NameEdit
 @onready var ip_edit: LineEdit = $Center/JoinRow/IpEdit
 @onready var port_edit: LineEdit = $Center/JoinRow/PortEdit
@@ -27,11 +34,13 @@ func _ready() -> void:
 	ip_edit.text = Settings.last_ip
 	port_edit.text = str(Network.PORT)
 	seed_edit.text = ""
-	$Center/HostButton.pressed.connect(_on_host)
+	$Center/HostButton.pressed.connect(_open_host_dialog)
 	$Center/JoinRow/JoinButton.pressed.connect(_on_join)
 	$Center/SettingsButton.pressed.connect(settings.show_panel)
 	$Center/ExitButton.pressed.connect(func() -> void: get_tree().quit())
 	status.text = ""
+	_setup_host_dialog()
+	_setup_lobby_browser()
 	if is_web:
 		_setup_web()
 	else:
@@ -60,8 +69,11 @@ func _setup_web() -> void:
 		port_edit.text = str(params["port"])
 	if params.has("code"):
 		code_edit.text = Network.clean_code(str(params["code"]))
-	if str(params.get("autojoin", "")) == "1":
+	var autojoin := str(params.get("autojoin", ""))
+	if autojoin == "1":
 		_on_join.call_deferred()
+	elif autojoin == "lobby":
+		_autojoin_lobby = true          # join the first public game once the list arrives
 
 
 func _js(code: String) -> String:
@@ -87,12 +99,118 @@ func _apply_name() -> void:
 	name_edit.text = Settings.player_name
 
 
-func _on_host() -> void:
+## ---------------------------------------------------------------- hosting: public or private?
+func _setup_host_dialog() -> void:
+	var box := $HostDialog/Panel/Box
+	box.get_node("PublicBtn").toggled.connect(_update_host_hint.bind(true))
+	box.get_node("PrivateBtn").toggled.connect(_update_host_hint.bind(false))
+	box.get_node("Buttons/Cancel").pressed.connect(func() -> void: host_dialog.hide())
+	box.get_node("Buttons/Host").pressed.connect(_host_confirmed)
+	_update_host_hint(false)
+
+
+func _open_host_dialog() -> void:
+	$HostDialog/Panel/Box/PrivateBtn.button_pressed = true   # private is the safe default
+	host_dialog.show()
+
+
+func _update_host_hint(is_public: bool) -> void:
+	var hint: Label = $HostDialog/Panel/Box/Hint
+	$HostDialog/Panel/Box/PublicBtn.text = ("[x]  " if is_public else "[  ]  ") + "PUBLIC   -   listed in the server browser, anyone can join"
+	$HostDialog/Panel/Box/PrivateBtn.text = ("[x]  " if not is_public else "[  ]  ") + "PRIVATE   -   only people you invite (room code)"
+	if is_public:
+		hint.text = "Anyone who opens the server browser can see and join this game - no code needed.\nOn this PC that means people on your local network; for the whole world use tools/host_website_game.sh --tunnel --public."
+	else:
+		hint.text = "Players need the address shown in the menu and the room code that is generated for you."
+
+
+func _host_confirmed() -> void:
+	var is_public: bool = $HostDialog/Panel/Box/PublicBtn.button_pressed
 	_apply_name()
 	var seed_text := seed_edit.text.strip_edges()
 	Network.world_seed = int(seed_text) if seed_text.is_valid_int() else 0
+	Network.public_game = is_public
+	Network.room_code = "" if is_public else Network.random_code()
+	Network.join_code = ""
 	Settings.save_settings()
+	host_dialog.hide()
 	host_requested.emit()
+
+
+## ---------------------------------------------------------------- server browser
+func _setup_lobby_browser() -> void:
+	Network.lobbies_changed.connect(_refresh_lobby_list)
+	lobby_list.item_activated.connect(_on_lobby_activated)
+	$Center/LobbyPanel/Box/Header/Refresh.pressed.connect(func() -> void: Network.refresh_lobbies())
+	_lobby_timer = Timer.new()
+	_lobby_timer.wait_time = 15.0
+	_lobby_timer.timeout.connect(func() -> void:
+		if Network.lobby_status != "Loading...":
+			Network.refresh_lobbies())
+	add_child(_lobby_timer)
+	_lobby_timer.start()
+	Network.refresh_lobbies()
+
+
+## Can this client reach the lobby at all? (https pages cannot open ws:// addresses)
+func _lobby_joinable(lobby: Dictionary) -> bool:
+	if not is_web or str(lobby.get("web_address", "")) != "":
+		return true
+	if _js("window.location.protocol") == "https:" and str(lobby.get("address", "")).begins_with("ws://"):
+		return false
+	return true
+
+
+func _lobby_address(lobby: Dictionary) -> String:
+	if is_web and str(lobby.get("web_address", "")) != "":
+		return str(lobby.web_address)
+	return str(lobby.get("address", ""))
+
+
+func _refresh_lobby_list() -> void:
+	lobby_list.clear()
+	if Network.lobby_status == "Loading...":
+		lobby_status.text = "Loading public games..."
+	elif Network.lobby_status != "":
+		lobby_status.text = Network.lobby_status + " (you can still join with an address)"
+	var shown := 0
+	for lobby in Network.lobbies:
+		if not _lobby_joinable(lobby):
+			continue
+		shown += 1
+		var where := "Internet" if str(lobby.get("scope", "")) == "internet" else "LAN"
+		lobby_list.add_item("%s    %d/%d players    Day %d    [%s]" % [
+			str(lobby.get("name", "?")), int(lobby.get("players", 0)), int(lobby.get("max_players", 8)), int(lobby.get("day", 1)), where], null, false)
+		lobby_list.set_item_metadata(lobby_list.item_count - 1, lobby)
+		lobby_list.set_item_tooltip(lobby_list.item_count - 1, _lobby_address(lobby))
+	if shown == 0 and Network.lobby_status == "":
+		lobby_list.add_item("(no public games right now - host one!)", null, false)
+		lobby_list.set_item_disabled(0, true)
+		lobby_status.text = "Double-click a game to join"
+	else:
+		lobby_status.text = "Double-click a game to join"
+	if _autojoin_lobby and not _joining_lobby:
+		for lobby in Network.lobbies:
+			if _lobby_joinable(lobby):
+				_autojoin_lobby = false
+				_join_lobby.call_deferred(lobby)
+				break
+
+
+func _on_lobby_activated(index: int) -> void:
+	var lobby = lobby_list.get_item_metadata(index)
+	if typeof(lobby) == TYPE_DICTIONARY:
+		_join_lobby(lobby)
+
+
+func _join_lobby(lobby: Dictionary) -> void:
+	_joining_lobby = true
+	_apply_name()
+	ip_edit.text = _lobby_address(lobby)
+	code_edit.text = ""                      # public games need no code
+	Network.join_code = ""
+	status.text = "Joining %s ..." % str(lobby.get("name", "game"))
+	join_requested.emit(ip_edit.text, Network.PORT)
 
 
 func _on_join() -> void:

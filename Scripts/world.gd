@@ -180,6 +180,13 @@ func _setup_server() -> void:
 	if not Network.dedicated:
 		_commit_inventory(1)
 	hud.hide_loading()
+	# public games register in the server browser; tell the host how to invite people
+	Network.lobby_day = day_night.day
+	Network.start_lobby()
+	if Network.public_game:
+		Network.local_message("Your game is PUBLIC: it is listed in the server browser. Address: %s" % Network.host_address())
+	else:
+		Network.local_message("Your game is PRIVATE. Room code: %s   Address: %s" % [Network.room_code if Network.room_code != "" else "(none)", Network.host_address()])
 
 
 ## Debug / screenshot helper (--demo): give the host a full kit and build a
@@ -249,6 +256,7 @@ func _server_tick(delta: float) -> void:
 	if _stat_timer >= 1.0:
 		var dt := _stat_timer
 		_stat_timer = 0.0
+		Network.lobby_day = day_night.day
 		_tick_stats(dt)
 		_stat_sync += dt
 		if _stat_sync >= 0.4:

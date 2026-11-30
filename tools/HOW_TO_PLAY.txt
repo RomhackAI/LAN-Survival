@@ -25,13 +25,16 @@ OPTION B - DOWNLOAD (works offline from any web server)
                                       or in a terminal:  chmod +x LAN-Survival-Linux )
       macOS:    unzip LAN-Survival-macOS.zip, right-click "LAN Survival.app" > Open
 
-   1) THE HOST (one person): start the game, type a name, click HOST GAME.
-      Your LAN address is shown at the bottom-left of the menu, e.g.
-      "Your LAN IP: 192.168.1.50". Tell that number to your friends.
-      If a firewall prompt appears, click Allow (private networks).
-   2) EVERYONE ELSE: start the game (or the website), type a name, click JOIN GAME,
-      enter the host's address (e.g. 192.168.1.50), leave the port as 7777, click
-      JOIN GAME again. You appear at the beach camp.
+   1) THE HOST (one person): start the game, type a name, click HOST GAME and choose:
+         PUBLIC  - the game shows up in everyone's "PUBLIC GAMES" list; players just
+                   double-click it to join (no address, no code needed)
+         PRIVATE - not listed; a room code is generated. Press Esc in game -> "Your game"
+                   shows the address and code, with a COPY INVITE button.
+   2) EVERYONE ELSE: start the game (or the website), type a name, then either
+         double-click a game in the PUBLIC GAMES list, or
+         click JOIN GAME, enter the host's address (e.g. 192.168.1.50 or
+         wss://some-words.trycloudflare.com), the room code if there is one, and
+         click JOIN GAME again. You appear at the beach camp.
       Desktop players and browser players can mix freely in the same game.
 
 3) SURVIVE

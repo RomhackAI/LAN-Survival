@@ -1,8 +1,10 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://Scripts/main_menu.gd" id="1"]
 [ext_resource type="Texture2D" path="res://Assets/UI/menu_bg.png" id="2"]
 [ext_resource type="PackedScene" path="res://UI/SettingsPanel.tscn" id="3"]
+
+[sub_resource type="ButtonGroup" id="visibility_group"]
 
 [node name="MainMenu" type="Control"]
 anchors_preset = 15
@@ -34,13 +36,13 @@ offset_right = 270.0
 offset_bottom = 350.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_constants/separation = 10
+theme_override_constants/separation = 8
 
 [node name="Title" type="Label" parent="Center"]
 theme_override_colors/font_color = Color(1, 0.95, 0.8, 1)
 theme_override_colors/font_outline_color = Color(0.15, 0.08, 0.1, 1)
 theme_override_constants/outline_size = 10
-theme_override_font_sizes/font_size = 64
+theme_override_font_sizes/font_size = 54
 text = "LAN SURVIVAL"
 horizontal_alignment = 1
 
@@ -52,9 +54,6 @@ theme_override_font_sizes/font_size = 17
 text = "Gather. Craft. Build. Survive the night - together."
 horizontal_alignment = 1
 
-[node name="Spacer" type="Control" parent="Center"]
-custom_minimum_size = Vector2(0, 22)
-
 [node name="NameEdit" type="LineEdit" parent="Center"]
 custom_minimum_size = Vector2(0, 42)
 theme_override_font_sizes/font_size = 16
@@ -62,7 +61,7 @@ placeholder_text = "Your name"
 alignment = 1
 
 [node name="HostButton" type="Button" parent="Center"]
-custom_minimum_size = Vector2(0, 52)
+custom_minimum_size = Vector2(0, 48)
 theme_override_font_sizes/font_size = 22
 text = "HOST GAME"
 
@@ -70,7 +69,7 @@ text = "HOST GAME"
 theme_override_constants/separation = 8
 
 [node name="JoinButton" type="Button" parent="Center/JoinRow"]
-custom_minimum_size = Vector2(190, 52)
+custom_minimum_size = Vector2(190, 46)
 theme_override_font_sizes/font_size = 22
 text = "JOIN GAME"
 
@@ -99,6 +98,34 @@ text = "Room code (only if the host gave you one)"
 custom_minimum_size = Vector2(160, 0)
 placeholder_text = "none"
 max_length = 12
+
+[node name="LobbyPanel" type="PanelContainer" parent="Center"]
+
+[node name="Box" type="VBoxContainer" parent="Center/LobbyPanel"]
+theme_override_constants/separation = 4
+
+[node name="Header" type="HBoxContainer" parent="Center/LobbyPanel/Box"]
+theme_override_constants/separation = 8
+
+[node name="Title" type="Label" parent="Center/LobbyPanel/Box/Header"]
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 15
+text = "PUBLIC GAMES"
+
+[node name="Refresh" type="Button" parent="Center/LobbyPanel/Box/Header"]
+custom_minimum_size = Vector2(96, 30)
+theme_override_font_sizes/font_size = 13
+text = "Refresh"
+
+[node name="List" type="ItemList" parent="Center/LobbyPanel/Box"]
+custom_minimum_size = Vector2(0, 64)
+theme_override_font_sizes/font_size = 14
+auto_height = false
+
+[node name="Status" type="Label" parent="Center/LobbyPanel/Box"]
+theme_override_colors/font_color = Color(0.78, 0.82, 0.74, 1)
+theme_override_font_sizes/font_size = 11
+text = "Double-click a game to join"
 
 [node name="SeedRow" type="HBoxContainer" parent="Center"]
 theme_override_constants/separation = 8
@@ -149,3 +176,83 @@ theme_override_font_sizes/font_size = 13
 text = "Your LAN IP: 0.0.0.0"
 
 [node name="SettingsPanel" parent="." instance=ExtResource("3")]
+
+[node name="HostDialog" type="Control" parent="."]
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Dim" type="ColorRect" parent="HostDialog"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0, 0, 0, 0.6)
+
+[node name="Panel" type="PanelContainer" parent="HostDialog"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -300.0
+offset_top = -180.0
+offset_right = 300.0
+offset_bottom = 180.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Box" type="VBoxContainer" parent="HostDialog/Panel"]
+theme_override_constants/separation = 12
+
+[node name="Title" type="Label" parent="HostDialog/Panel/Box"]
+theme_override_font_sizes/font_size = 28
+text = "HOST A GAME"
+horizontal_alignment = 1
+
+[node name="Question" type="Label" parent="HostDialog/Panel/Box"]
+theme_override_font_sizes/font_size = 16
+text = "Who can join this game?"
+horizontal_alignment = 1
+
+[node name="PublicBtn" type="Button" parent="HostDialog/Panel/Box"]
+custom_minimum_size = Vector2(0, 46)
+theme_override_font_sizes/font_size = 15
+text = "PUBLIC   -   listed in the server browser, anyone can join"
+alignment = 0
+toggle_mode = true
+button_group = SubResource("visibility_group")
+
+[node name="PrivateBtn" type="Button" parent="HostDialog/Panel/Box"]
+custom_minimum_size = Vector2(0, 46)
+theme_override_font_sizes/font_size = 15
+text = "PRIVATE   -   only people you invite (room code)"
+alignment = 0
+toggle_mode = true
+button_pressed = true
+button_group = SubResource("visibility_group")
+
+[node name="Hint" type="Label" parent="HostDialog/Panel/Box"]
+theme_override_colors/font_color = Color(0.78, 0.82, 0.74, 1)
+theme_override_font_sizes/font_size = 13
+text = "Players need the address shown in the menu and the room code."
+autowrap_mode = 2
+horizontal_alignment = 1
+
+[node name="Buttons" type="HBoxContainer" parent="HostDialog/Panel/Box"]
+theme_override_constants/separation = 14
+alignment = 1
+
+[node name="Cancel" type="Button" parent="HostDialog/Panel/Box/Buttons"]
+custom_minimum_size = Vector2(150, 46)
+theme_override_font_sizes/font_size = 16
+text = "CANCEL"
+
+[node name="Host" type="Button" parent="HostDialog/Panel/Box/Buttons"]
+custom_minimum_size = Vector2(170, 46)
+theme_override_font_sizes/font_size = 16
+text = "HOST GAME"

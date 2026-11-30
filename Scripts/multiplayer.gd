@@ -33,6 +33,24 @@ var demo_mode := false                         # command line --demo: give items
 var dedicated := false                         # command line --dedicated: host without playing (server only)
 var room_code := ""                            # host: if set, clients must send this code to join
 var join_code := ""                            # client: the code we send when joining
+
+# ---- server browser (public games). Private games never contact this service.
+const LOBBY_API := "https://lan-s.rhack.workers.dev/api/lobbies"
+const BUILD_VERSION := 1
+const LOBBY_HEARTBEAT := 15.0
+signal lobbies_changed                         # client: Network.lobbies was refreshed
+var lobby_api := LOBBY_API
+var host_port := PORT                          # the port the server actually listens on
+var public_game := false                       # host: listed in the server browser (no room code)
+var public_address := ""                       # host: ws(s):// address players use ("" = ws://<LAN IP>:7777)
+var web_address := ""                          # host: optional address for browser players (e.g. the LAN relay)
+var lobby_day := 1                             # host: shown in the server browser (world keeps it up to date)
+var lobby_ok := false                          # host: the registry accepted our last heartbeat
+var lobbies: Array = []                        # client: public games from the registry
+var lobby_status := ""                         # client: "" / "Loading..." / error text
+var _lobby_id := ""
+var _lobby_token := ""
+var _lobby_heartbeat: Timer = null
 var active := false
 var players: Dictionary = {}                   # peer_id -> {"name": String, "color": int} (server owned, mirrored)
 var _join_timer: Timer = null
@@ -59,6 +77,7 @@ func host(port: int = PORT) -> Error:
 	_connect_signals()
 	multiplayer.multiplayer_peer = peer
 	active = true
+	host_port = port
 	if world_seed == 0:
 		world_seed = randi() % 1000000
 	players = {} if dedicated else {1: {"name": player_name, "color": 0}}
@@ -142,8 +161,13 @@ static func build_url(address: String, port: int) -> String:
 
 ## Leave the game (host or client). Everyone goes back to the main menu.
 func stop() -> void:
+	stop_lobby()
 	_reset()
 	disconnected.emit("")
+
+
+func _exit_tree() -> void:
+	stop_lobby(true)   # the tree is going down: no frame left for an async request
 
 
 func _connect_signals() -> void:
@@ -279,6 +303,191 @@ static func clean_code(c: String) -> String:
 		if ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789":
 			out += ch
 	return out.left(12)
+
+
+## ---------------------------------------------------------------- server browser
+## The host registers a public game and keeps it alive with a heartbeat; the
+## registry drops it ~60 s after the last heartbeat. Clients fetch the list.
+## (Registry: lobby.js on the Cloudflare Worker, see README.)
+
+static func random_code(length: int = 5) -> String:
+	var alphabet := "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	var bytes := Crypto.new().generate_random_bytes(length)
+	var out := ""
+	for b in bytes:
+		out += alphabet[b % alphabet.length()]
+	return out
+
+
+## Address players use to reach this host.
+func host_address() -> String:
+	if public_address != "":
+		return public_address
+	return build_url(get_lan_ip(), host_port)
+
+
+## "internet" = reachable from anywhere (wss tunnel), "lan" = private network only.
+func lobby_scope(address: String = "") -> String:
+	var a := address if address != "" else host_address()
+	a = a.substr(a.find("://") + 3)
+	var host := a.split(":")[0]
+	if is_ipv4(host):
+		return "lan"
+	return "internet"
+
+
+## The /24 subnet of this machine's LAN address ("192.168.0") - used so that LAN
+## games are only listed to people on the same network. "" when unknown.
+func my_subnet() -> String:
+	var ip := get_lan_ip()
+	if not is_ipv4(ip):
+		return ""
+	var parts := ip.split(".")
+	return "%s.%s.%s" % [parts[0], parts[1], parts[2]]
+
+
+## Host: start listing this game (only if public).
+func start_lobby() -> void:
+	stop_lobby()
+	if not public_game:
+		return
+	_lobby_id = random_hex(12)
+	_lobby_token = random_hex(16)
+	_lobby_heartbeat = Timer.new()
+	_lobby_heartbeat.wait_time = LOBBY_HEARTBEAT
+	_lobby_heartbeat.timeout.connect(register_lobby)
+	add_child(_lobby_heartbeat)
+	register_lobby()
+	_lobby_heartbeat.start()
+
+
+static func random_hex(n: int) -> String:
+	return Crypto.new().generate_random_bytes(n).hex_encode()
+
+
+func register_lobby() -> void:
+	if _lobby_id == "":
+		return
+	var address := host_address()
+	var body := {
+		"id": _lobby_id, "token": _lobby_token, "name": "%s's game" % player_name,
+		"address": address, "web_address": web_address, "scope": lobby_scope(address),
+		"subnet": my_subnet(), "players": players.size(), "max_players": MAX_PLAYERS,
+		"day": lobby_day, "version": BUILD_VERSION,
+	}
+	_http("POST", lobby_api, JSON.stringify(body), func(data: Variant) -> void:
+		var ok := false
+		var err := "no answer"
+		if typeof(data) == TYPE_DICTIONARY:
+			ok = bool(data.get("ok", false))
+			err = str(data.get("error", "rejected"))
+		if ok and not lobby_ok:
+			print("[NET] Game listed in the server browser as '%s' (%s)" % [body.name, address])
+		elif not ok and lobby_ok:
+			print("[NET] Server browser rejected the heartbeat: ", err)
+		elif not ok and not lobby_ok:
+			local_message("Could not list this game in the server browser (%s). Sharing the address still works." % err)
+		lobby_ok = ok)
+
+
+## Host: remove our entry (best effort). `blocking` is used on shutdown, when no
+## frame is left to finish an asynchronous request (waits at most ~2 s).
+func stop_lobby(blocking := false) -> void:
+	if _lobby_heartbeat != null:
+		_lobby_heartbeat.queue_free()
+		_lobby_heartbeat = null
+	if _lobby_id == "":
+		return
+	var url := "%s/%s?token=%s" % [lobby_api, _lobby_id, _lobby_token]
+	if blocking:
+		_delete_blocking(url)
+	else:
+		_http("DELETE", url, "", func(_d: Variant) -> void: pass)
+	_lobby_id = ""
+	_lobby_token = ""
+	lobby_ok = false
+
+
+func _delete_blocking(url: String) -> void:
+	var client := HTTPClient.new()
+	var rest := url.substr(url.find("://") + 3)
+	var tls := url.begins_with("https://")
+	var host := rest.split("/")[0].split(":")[0]      # strip an explicit port (no IPv6 literals here)
+	var port := 443 if tls else 80
+	if rest.split("/")[0].count(":") == 1:
+		port = int(rest.split("/")[0].split(":")[1])
+	var path := rest.substr(rest.find("/"))
+	if client.connect_to_host(host, port, TLSOptions.client() if tls else null) != OK:
+		return
+	var deadline := Time.get_ticks_msec() + 2000
+	while client.get_status() == HTTPClient.STATUS_CONNECTING or client.get_status() == HTTPClient.STATUS_RESOLVING:
+		client.poll()
+		if Time.get_ticks_msec() > deadline:
+			return
+		OS.delay_msec(10)
+	if client.get_status() != HTTPClient.STATUS_CONNECTED:
+		return
+	client.request(HTTPClient.METHOD_DELETE, path, PackedStringArray(["User-Agent: GodotEngine", "Accept: */*", "Connection: close"]))
+	while client.get_status() == HTTPClient.STATUS_REQUESTING:
+		client.poll()
+		if Time.get_ticks_msec() > deadline:
+			return
+		OS.delay_msec(10)
+	if client.get_status() == HTTPClient.STATUS_BODY:
+		client.read_response_body_chunk()
+
+
+## Client: fetch the public games visible to us.
+func refresh_lobbies() -> void:
+	var subnet := my_subnet()
+	if subnet == "" and OS.has_feature("web"):
+		var page_host := web_eval("window.location.hostname")
+		if is_ipv4(page_host):
+			var parts := page_host.split(".")
+			subnet = "%s.%s.%s" % [parts[0], parts[1], parts[2]]
+	var url := "%s?version=%d" % [lobby_api, BUILD_VERSION]
+	if subnet != "":
+		url += "&subnet=" + subnet
+	lobby_status = "Loading..."
+	lobbies_changed.emit()
+	_http("GET", url, "", func(data: Variant) -> void:
+		if typeof(data) == TYPE_DICTIONARY and data.get("ok", false):
+			lobbies = data.get("lobbies", [])
+			lobby_status = ""
+		else:
+			lobbies = []
+			lobby_status = "Server browser unreachable"
+		lobbies_changed.emit())
+
+
+## Tiny HTTP helper: fires callback(parsed JSON or null) when the request ends.
+func _http(method: String, url: String, body: String, callback: Callable) -> void:
+	if not is_inside_tree():
+		callback.call(null)
+		return
+	var req := HTTPRequest.new()
+	req.timeout = 8.0
+	add_child(req)
+	var headers := PackedStringArray()
+	if body != "":
+		headers.append("Content-Type: application/json")
+	var m := HTTPClient.METHOD_GET
+	match method:
+		"POST": m = HTTPClient.METHOD_POST
+		"DELETE": m = HTTPClient.METHOD_DELETE
+	var err := req.request(url, headers, m, body)
+	if err != OK:
+		callback.call(null)
+		req.queue_free()
+		return
+	req.request_completed.connect(func(result: int, code: int, _hdr: PackedStringArray, data: PackedByteArray) -> void:
+		var parsed: Variant = null
+		if result == HTTPRequest.RESULT_SUCCESS and code == 200:
+			var j := JSON.new()
+			if j.parse(data.get_string_from_utf8()) == OK:
+				parsed = j.data
+		callback.call(parsed)
+		req.queue_free())
 
 
 ## ---------------------------------------------------------------- chat

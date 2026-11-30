@@ -15,10 +15,12 @@ var world: Node2D
 
 
 func _ready() -> void:
+	# when the window is closed, let the host deregister from the server browser first
+	get_tree().set_auto_accept_quit(false)
 	Network.disconnected.connect(_on_disconnected)
 	Network.connection_failed.connect(_on_connection_failed)
 	var args := _parse_args()
-	if args.has("host") or args.has("join"):
+	if args.has("host") or args.has("join") or args.has("join-lobby"):
 		_start_from_cli(args)
 	else:
 		_show_menu("")
@@ -53,11 +55,18 @@ func _start_from_cli(args: Dictionary) -> void:
 	Network.demo_mode = args.has("demo")
 	Network.dedicated = args.has("dedicated") and args.has("host")
 	var code := Network.clean_code(str(args.get("code", "")))
+	Network.lobby_api = str(args.get("lobby", Network.LOBBY_API))
 	if args.has("host"):
 		Network.room_code = code          # host: players must send this code
+		Network.public_game = args.has("public")          # --public: listed in the server browser, no code
+		Network.public_address = str(args.get("address", ""))   # --address=wss://... (e.g. a tunnel)
+		Network.web_address = str(args.get("web-address", ""))
 	else:
 		Network.join_code = code          # client: send it when joining
 	var port := int(str(args.get("port", Network.PORT)))
+	if args.has("join-lobby"):          # pick the first public game from the server browser
+		_join_first_lobby(port)
+		return
 	if args.has("host"):
 		if Network.host(port) != OK:
 			print("[Main] could not host on port %d" % port)
@@ -73,6 +82,23 @@ func _start_from_cli(args: Dictionary) -> void:
 
 
 ## --quit-after=S, --shot=path [--shot-delay=S] [--shot-inv] (testing / screenshots)
+## --join-lobby: wait for the server browser, then join the first public game.
+func _join_first_lobby(port: int) -> void:
+	Network.refresh_lobbies()
+	var deadline := Time.get_ticks_msec() + 15000
+	while Network.lobbies.is_empty() and Network.lobby_status != "Server browser unreachable" and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	if Network.lobbies.is_empty():
+		print("[Main] no public game found in the server browser")
+		get_tree().quit(1)
+		return
+	var lobby: Dictionary = Network.lobbies[0]
+	print("[Main] joining public game '%s' at %s" % [lobby.get("name", "?"), lobby.get("address", "")])
+	Network.join(str(lobby.get("address", "")), port)
+	_start_game()
+	_apply_test_timers(_parse_args())
+
+
 func _apply_test_timers(args: Dictionary) -> void:
 	if args.has("quit-after"):
 		var seconds := float(str(args["quit-after"]))
@@ -85,11 +111,16 @@ func _apply_test_timers(args: Dictionary) -> void:
 				world._kill_player(1))
 	if args.has("shot"):
 		var delay := float(str(args.get("shot-delay", 2.5)))
-		var flags := [args.has("shot-inv"), args.has("shot-chest")]
+		var flags := [args.has("shot-inv"), args.has("shot-chest"), args.has("shot-hostdialog"), args.has("shot-pause")]
 		get_tree().create_timer(delay).timeout.connect(_screenshot.bind(str(args.shot), flags))
 
 
 func _screenshot(path: String, flags: Array) -> void:
+	if flags.size() > 2 and flags[2] and menu != null:
+		menu.get_node("HostDialog").show()
+		await get_tree().create_timer(0.3).timeout
+	if flags.size() > 3 and flags[3] and world != null:
+		world.pause_menu.open()
 	if world != null:
 		if flags.size() > 0 and flags[0]:
 			world.inventory_ui.open()
@@ -104,6 +135,13 @@ func _screenshot(path: String, flags: Array) -> void:
 	img.save_png(path)
 	print("[Main] screenshot saved to ", path)
 	get_tree().quit()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		Network.stop_lobby()
+		await get_tree().create_timer(0.4).timeout
+		get_tree().quit()
 
 
 ## ------------------------------------------------------------------ flow

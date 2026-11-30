@@ -1,20 +1,37 @@
-// LAN Survival - website on Cloudflare Workers (static assets + this small Worker).
+// LAN Survival - website + lobby registry on Cloudflare Workers.
 //
-// The Godot engine file (index.wasm, ~44 MB) is stored gzipped (~11 MB) because
-// Cloudflare limits static assets to 25 MB per file - and it loads 4x faster.
-// Browsers decompress "Content-Encoding: gzip" transparently, so the game's
-// loader still simply fetches /index.wasm. Everything else is served as-is.
+// * Static assets from ./public (tools/publish_website.sh regenerates it).
+//   The Godot engine file (index.wasm, ~44 MB) is stored gzipped (~9 MB) because
+//   Cloudflare limits static assets to 25 MB per file - and it loads 4x faster.
+//   Browsers decompress "Content-Encoding: gzip" transparently, so the game's
+//   loader still simply fetches /index.wasm.
+// * /api/lobbies: the public server browser (see lobby.js, a Durable Object).
+import { LobbyRegistry } from "./lobby.js";
+
 const PRECOMPRESSED = {
   "/index.wasm": "application/wasm",
 };
 
 export default {
   async fetch(request, env) {
-    const path = new URL(request.url).pathname;
-    const type = PRECOMPRESSED[path];
+    const url = new URL(request.url);
+
+    if (url.pathname === "/api/lobbies" || url.pathname.startsWith("/api/lobbies/")) {
+      const stub = env.LOBBY.get(env.LOBBY.idFromName("global"));
+      const body = request.method === "GET" || request.method === "OPTIONS" ? "" : await request.text();
+      return stub.handleApi({
+        method: request.method,
+        path: url.pathname,
+        query: Object.fromEntries(url.searchParams),
+        body,
+        ip: request.headers.get("CF-Connecting-IP") || "?",
+      });
+    }
+
+    const type = PRECOMPRESSED[url.pathname];
     if (type) {
-      const gz = new URL(request.url);
-      gz.pathname = path + ".gz";
+      const gz = new URL(url);
+      gz.pathname = url.pathname + ".gz";
       const res = await env.ASSETS.fetch(new Request(gz, request));
       if (res.ok) {
         const headers = new Headers(res.headers);
@@ -29,3 +46,5 @@ export default {
     return env.ASSETS.fetch(request);
   },
 };
+
+export { LobbyRegistry };
