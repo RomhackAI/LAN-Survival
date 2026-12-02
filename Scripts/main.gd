@@ -152,6 +152,11 @@ func _start_game() -> void:
 	world = WORLD.instantiate()
 	world.name = "World"
 	add_child(world)
+	var args := _parse_args()
+	if args.has("cam-yaw") and world.get("world3d") != null:
+		world.world3d.cam_yaw = deg_to_rad(float(str(args["cam-yaw"])))
+	if args.has("cam-pitch") and world.get("world3d") != null:
+		world.world3d.cam_pitch = deg_to_rad(float(str(args["cam-pitch"])))
 
 
 func _show_menu(reason: String) -> void:

@@ -122,6 +122,7 @@ func generate(p_seed: int, p_size: int = 128) -> Dictionary:
 	_lakes_and_rivers()
 	_smooth()
 	_connectivity()
+	_level_water()
 	_beaches()
 	_forests()
 	_structures()
@@ -314,6 +315,14 @@ func _connectivity() -> void:
 			removed += 1
 	if removed > 0:
 		print("[WorldGen] removed %d unreachable land tiles" % removed)
+
+
+## Any tile that ended up as water gets its height pushed below sea level so
+## the 3D water plane always covers it (rivers carve their own riverbed).
+func _level_water() -> void:
+	for i in size * size:
+		if is_water(tiles[i]):
+			height[i] = minf(height[i], 0.235)
 
 
 ## Land next to water becomes beach (1-2 tiles wide).
@@ -555,6 +564,7 @@ func _pack() -> Dictionary:
 		"size": size,
 		"seed": world_seed,
 		"tiles": tiles,
+		"height_q": height_bytes(),
 		"spawn_x": spawn_cell.x,
 		"spawn_y": spawn_cell.y,
 		"obj_types": types,
@@ -563,6 +573,15 @@ func _pack() -> Dictionary:
 		"obj_state": state,
 		"buildings": blds,
 	}
+
+
+## Quantised heightmap (1 byte per tile) for the 3D terrain on every peer.
+func height_bytes() -> PackedByteArray:
+	var out := PackedByteArray()
+	out.resize(height.size())
+	for i in height.size():
+		out[i] = int(clampf(height[i], 0.0, 1.0) * 255.0)
+	return out
 
 
 static func unpack_buildings(blds: Array) -> Array:

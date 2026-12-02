@@ -48,11 +48,12 @@ export class LobbyRegistry extends DurableObject {
 
     if (method === "GET") {
       const subnet = (req.query.subnet || "").toString().slice(0, 15);
+      const includeLan = req.query.include_lan === "1";
       const version = parseInt(req.query.version || "0", 10) || 0;
       const list = [];
       for (const l of this.lobbies.values()) {
         if (version && l.version !== version) continue;
-        if (l.scope === "internet" || (subnet && l.subnet === subnet)) {
+        if (l.scope === "internet" || (subnet && l.subnet === subnet) || includeLan) {
           list.push({
             id: l.id, name: l.name, address: l.address, web_address: l.web_address || "",
             scope: l.scope, players: l.players, max_players: l.max_players, day: l.day,

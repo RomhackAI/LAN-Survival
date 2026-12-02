@@ -1,10 +1,11 @@
 # 🌲 LAN Survival
 
-A 2–8 player **top-down pixel-art survival game for your LAN or the internet** (play in a browser from a link), built with **Godot 4.4** and GDScript.
-You and your friends wash up on a procedurally generated island. Chop, mine, craft, build a shared
+A 2–8 player **3D survival game for your LAN or the internet** (play in a browser from a link), built with **Godot 4.4** and GDScript.
+You and your friends wash up on a procedurally generated 3D island. Chop, mine, craft, build a shared
 wooden base, cook meat, fill waterskins... and survive the night, when wolves get bold and the dead walk.
 
 ![Main menu](docs/screenshot_menu.png)
+![Day on the island](docs/screenshot_day_3d.png)
 ![Night at the base](docs/screenshot_night_base.png)
 
 ## Quick start
@@ -97,7 +98,7 @@ When you press **HOST GAME** the game asks who may join:
 
 | Choice | What happens |
 |---|---|
-| **PUBLIC** | The game is **listed in everyone's server browser** (the *PUBLIC GAMES* list in the main menu). Players double-click it to join - no address, no code. LAN games are only shown to people on the same network; games published through a tunnel are shown to everyone. |
+| **PUBLIC** | The game is **listed in everyone's server browser** (the *PUBLIC GAMES* list in the main menu). Players double-click it to join - no address, no code. The desktop app shows LAN games to people on the same network and tunnel games to everyone; the **browser build shows everything**, marking LAN games it cannot reach as *app only* (browsers can only open `wss://`, so a plain LAN game needs the desktop app or the host's website link). |
 | **PRIVATE** | Nothing is listed. A **room code** is generated for you; the in-game menu (Esc → *Your game*) shows the code and address with a **Copy invite** button. |
 
 The registry that powers the list is `lobby.js` on the Cloudflare Worker: hosts register
@@ -117,6 +118,8 @@ Private games never contact it. Scripts: `tools/host_website_game.sh --public` (
 | **Left click** / **Space** | Use the selected hotbar item: tools attack & gather, food/drink/bandages are consumed, placeables are placed |
 | **Right click** | Consume the selected item |
 | **1 – 8** / mouse wheel | Select hotbar slot |
+| **Middle mouse (drag)** | Rotate the camera |
+| **+** / **-** | Zoom in / out |
 | **Tab** / **I** / **C** | Inventory + crafting panel (drag items, right-click to use) |
 | **Enter** / **T** | Chat |
 | **Q** | Drop one of the selected item |
@@ -128,15 +131,16 @@ Private games never contact it. Scripts: `tools/host_website_game.sh --public` (
 |---|---|
 | **Multiplayer** | Godot high-level multiplayer over **WebSocket** (TCP 7777) so browsers and desktop builds share one host; up to 8 players; **public games with a server browser** or **private games with room codes**; join by IP, link, tunnel (internet) or from the list; chat; player list; dedicated server mode |
 | **Host authoritative** | The host owns inventories, stats, gathering, crafting, building, enemies and the clock. Clients send requests and render broadcasts. |
-| **Procedural island** | Noise height-map island with beaches, forests, mountains & snow, lakes and rivers, 3 abandoned camps, 3 ruined buildings with loot, a safe spawn camp. Reachable-by-foot guaranteed. Seeded (enter a seed in the menu to replay an island). |
+| **Procedural island** | Noise height-map island with real 3D terrain elevation, beaches, forests, mountains & snow, lakes and rivers, 3 abandoned camps, 3 ruined buildings with loot, a safe spawn camp. Reachable-by-foot guaranteed. Seeded (enter a seed in the menu to replay an island). |
+| **3D presentation** | The whole world renders in real 3D: heightmapped terrain, low-poly models for players / creatures / trees / buildings, a day/night sun & sky, shadows, torch and campfire lights, an angled follow camera you can rotate (middle-drag) and zoom. The simulation itself stays 2D underneath, so gameplay and netcode are pixel-stable across peers. |
 | **Gathering** | Oak / pine trees (wood, leaves), rocks & boulders (stone), iron deposits (need a pickaxe), berry bushes (regrow after 90 s) |
 | **Inventory** | 32 slots (first 8 = hotbar), stacking, drag & drop, drop to ground, tooltips |
 | **Crafting** | Wooden axe, stone pickaxe, stone axe, stone sword, iron pickaxe/axe/sword, campfire, wall, door, floor, chest, torch, bandage, waterskin |
 | **Building** | Ghost preview (green/red), walls, doors (E to open), floors, torches, campfires, shared chests. Zombies smash walls and doors. |
 | **Survival** | Health, hunger (12 min), thirst (9 min), regen when well fed, death + respawn at camp |
 | **Enemies** | Wolves (chase, bolder at night), boars (fight back when attacked), zombies (spawn at night in rising numbers, burn at dawn) |
-| **Day / night** | Host-synced clock, lighting with player / torch / campfire lights, "Day N" counter |
-| **Audio & FX** | Procedurally generated sound effects, hit particles, floating notifications |
+| **Day / night** | Host-synced clock, 3D sun/moon orbit with the lighting to match, player / torch / campfire lights, "Day N" counter |
+| **Audio & FX** | Procedurally generated sound effects, 3D hit particles, floating notifications |
 
 ## Project layout
 
@@ -147,17 +151,20 @@ LAN-Survival/
 ├── public/                 browser build as deployed (gzipped engine) - regenerate with tools/publish_website.sh
 ├── Scenes/
 │   ├── Main.tscn            entry point: swaps between menu and world
-│   ├── World.tscn           tilemap, entities (y-sorted), day/night, UI
-│   ├── Player.tscn          CharacterBody2D + camera + name tag + light
-│   ├── Enemy.tscn           wolf / boar / zombie
-│   ├── WorldObject.tscn     trees, rocks, bushes, decorations, tents, ruin walls
-│   ├── Building.tscn        wall / door / floor / chest / campfire / torch
-│   └── ItemDrop.tscn        item lying on the ground
+│   ├── World.tscn           the hidden 2D simulation + World3D presentation + day/night, UI
+│   ├── Player.tscn          CharacterBody2D + camera + name tag + light (logic/sim node)
+│   ├── Enemy.tscn           wolf / boar / zombie (logic/sim node)
+│   ├── WorldObject.tscn     trees, rocks, bushes, decorations, tents, ruin walls (sim node)
+│   ├── Building.tscn        wall / door / floor / chest / campfire / torch (sim node)
+│   └── ItemDrop.tscn        item lying on the ground (sim node)
 ├── Scripts/
 │   ├── main.gd              game flow + command line helpers
 │   ├── multiplayer.gd       autoload Network: WebSocket host/join, room codes, player registry, chat relay
-│   ├── world.gd             the host-authoritative simulation + all RPCs
-│   ├── world_gen.gd         procedural island generator (WorldGen)
+│   ├── world.gd             the host-authoritative simulation + all RPCs (drives the 3D layer)
+│   ├── world_gen.gd         procedural island generator (WorldGen) + quantised heightmap
+│   ├── world3d.gd           3D presentation: terrain, water, sky/sun, camera, entity mirrors, fx
+│   ├── visuals3d.gd         V3: procedural low-poly mesh factory + the shared vertex-colour shader
+│   ├── player_visual.gd / enemy_visual.gd / building_visual.gd   3D rigs driven from sim state
 │   ├── player.gd            local movement / input, remote interpolation, test bot
 │   ├── enemy.gd             AI on the host, puppet on clients
 │   ├── world_object.gd, building.gd, item_drop.gd, hp_bar.gd
@@ -168,7 +175,7 @@ LAN-Survival/
 │   ├── sfx.gd               autoload Sfx: positional sound player
 │   └── hud.gd, inventory_ui.gd, inventory_slot.gd, recipe_row.gd, main_menu.gd, pause_menu.gd, settings_panel.gd
 ├── UI/                      MainMenu, HUD, Inventory (+crafting, +chest), InventorySlot, PauseMenu, SettingsPanel
-├── Assets/                  all generated pixel art, sounds, UI background
+├── Assets/                  all generated pixel art (UI icons, sounds, UI background)
 └── tools/
     ├── gen_assets.py          regenerates every PNG / WAV  (python3 tools/gen_assets.py --sheet)
     ├── preview_map.gd         renders a map preview  (godot --headless --path . -s tools/preview_map.gd ++ --seed=4242)
@@ -179,14 +186,16 @@ LAN-Survival/
     ├── lobby_test.sh          host lists a public game, a client joins it from the server browser, host leaves
     ├── website_server.py      HTTPS website + game WebSocket relay for the browser build
     ├── serve_website.sh       runs website_server.py and prints the join link
+    ├── shot_check.py          analyses a screenshot without dependencies (region colours, variance)
     └── web_test.py            headless-Firefox test of the browser build (needs geckodriver)
 ```
 
 ## How the multiplayer works
 
 * **Handshake** – a client connects, loads the empty `World` and calls `request_world`. The host generates
-  (or already owns) the island and answers with `receive_world`: tile bytes, every object, buildings, chests,
-  enemies, drops, players and the clock (≈30 KB). Both peers then build the identical scene.
+  (or already owns) the island and answers with `receive_world`: tile bytes, the quantised heightmap,
+  every object, buildings, chests, enemies, drops, players and the clock (≈50 KB). Both peers then build
+  the identical 2D simulation **and** the identical 3D scene from it.
 * **Requests go to the host** – `req_*` functions on clients call `request_*` RPCs on peer 1; the host validates
   (distance, cooldowns, inventory) in `_handle_*` and answers with `sync_inventory`, `notify`, `fx`, ...
 * **State is broadcast** – `object_removed`, `spawn_building`, `enemy_spawned`, `sync_enemies` (15 Hz batch),
@@ -209,11 +218,18 @@ CLIENTS=2 tools/lan_test.sh /path/to/godot
 
 # screenshots / scripted runs (any of these flags after "++")
 godot --path . ++ --host --name=Roman --seed=4242 --demo --time=21 --shot=/tmp/night.png --shot-delay=10
+godot --path . ++ --host --name=Roman --seed=4242 --demo --time=12 --cam-yaw=180 --shot=/tmp/day.png
 godot --path . ++ --join=192.168.1.50 --name=Bob --bot --quit-after=20
 ```
+
+The world is rendered in 3D while the simulation stays 2D: `world.gd` keeps the authoritative
+top-down logic (positions, collisions, distances) and `world3d.gd` mirrors every entity into a
+real 3D scene - terrain from the generator's heightmap, low-poly models, a sun and sky. Because
+the game logic never sees the third dimension, the netcode and the headless tests are unchanged.
 
 ## Ideas for the next steps
 
 Underground caves, farming & cooking pots, boats to other islands, weather, boss enemies,
-dedicated server builds (`--headless` already works), and replacing the generated art with hand-drawn sprites
-(keep the file names in `Assets/` or update the paths in `world_object.gd`, `building.gd` and `item_db.gd`).
+dedicated server builds (`--headless` already works), hand-made 3D models (keep the mesh
+builders in `visuals3d.gd` as the fallback), water waves and a minimap rendered from the
+heightmap.

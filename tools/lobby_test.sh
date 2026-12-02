@@ -17,12 +17,12 @@ OUT=/tmp/opencode/lobby_test; rm -rf "$OUT"; mkdir -p "$OUT"
 HOST_PID=$!
 sleep 5
 echo "--- registry after the host started (subnet $(hostname -I | tr ' ' '\n' | grep '^192\.168\.' | head -1 | cut -d. -f1-3)):"
-curl -s "$API?version=1&subnet=$(hostname -I | tr ' ' '\n' | grep '^192\.168\.' | head -1 | cut -d. -f1-3)" | python3 -c "import sys,json; print([ (l['name'], l['scope'], l['address']) for l in json.load(sys.stdin)['lobbies']])"
+curl -s "$API?version=2&subnet=$(hostname -I | tr ' ' '\n' | grep '^192\.168\.' | head -1 | cut -d. -f1-3)" | python3 -c "import sys,json; print([ (l['name'], l['scope'], l['address']) for l in json.load(sys.stdin)['lobbies']])"
 "$GODOT" --headless --path . ++ --join-lobby --port=$PORT --name=LobbyClient --bot --quit-after=8 > "$OUT/client.log" 2>&1
 wait $HOST_PID
 echo "--- client:"; grep -a -E "^\[|ERROR" "$OUT/client.log" | head -6
 echo "--- host:"; grep -a -E "NET\]|joined|ERROR" "$OUT/host.log" | head -8
 sleep 2
 echo "--- registry after the host left:"
-curl -s "$API?version=1&subnet=$(hostname -I | tr ' ' '\n' | grep '^192\.168\.' | head -1 | cut -d. -f1-3)" | python3 -c "import sys,json; print([l['name'] for l in json.load(sys.stdin)['lobbies']])"
+curl -s "$API?version=2&subnet=$(hostname -I | tr ' ' '\n' | grep '^192\.168\.' | head -1 | cut -d. -f1-3)" | python3 -c "import sys,json; print([l['name'] for l in json.load(sys.stdin)['lobbies']])"
 if grep -aq "LobbyClient) joined" "$OUT/host.log"; then echo "RESULT: PASS"; else echo "RESULT: FAIL"; fi

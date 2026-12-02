@@ -52,6 +52,7 @@ const ATLAS_GRASS_EDGE_ROW := 3
 @onready var ground: TileMapLayer = $Ground
 @onready var floors_node: Node2D = $Floors
 @onready var fx_node: Node2D = $Fx
+@onready var entities_node: Node2D = $Entities
 @onready var objects_node: Node2D = $Entities/Objects
 @onready var buildings_node: Node2D = $Entities/Buildings
 @onready var drops_node: Node2D = $Entities/Drops
@@ -82,8 +83,7 @@ var next_enemy_id := 1
 var next_drop_id := 1
 var inventory := Inventory.new(INV_SIZE)   # local mirror of my inventory
 var selected_slot := 0                      # my selected hotbar slot
-var ghost: Sprite2D                         # placement preview
-var _white_tex: Texture2D
+var world3d: Node3D                         # 3D presentation layer (renders the hidden 2D world)
 
 # ---- host-only state ---------------------------------------------------------
 var inventories: Dictionary = {}    # peer -> Inventory
@@ -110,12 +110,16 @@ func _ready() -> void:
 	hud.get_node("Root").theme = Settings.theme
 	inventory_ui.theme = Settings.theme
 	pause_menu.theme = Settings.theme
-	_white_tex = load("res://Assets/Fx/white.png")
-	ghost = Sprite2D.new()
-	ghost.z_index = 40
-	ghost.visible = false
-	ghost.modulate = Color(0.4, 1.0, 0.4, 0.6)
-	add_child(ghost)
+	# 3D presentation layer: renders the same simulation in real 3D while the
+	# 2D canvas below is hidden (the 2D physics/logic keeps running).
+	var w3d_script: GDScript = load("res://Scripts/world3d.gd")
+	world3d = w3d_script.new()
+	world3d.world = self
+	add_child(world3d)
+	ground.visible = false
+	floors_node.visible = false
+	entities_node.visible = false
+	fx_node.visible = false
 	Network.peer_left.connect(_on_peer_left)
 	Network.players_changed.connect(_on_players_changed)
 	if server:
@@ -220,6 +224,7 @@ func _apply_generation(data: Dictionary) -> void:
 	map_size = int(data.size)
 	tiles = data.tiles
 	spawn_cell = Vector2i(int(data.spawn_x), int(data.spawn_y))
+	world3d.build_world(data)
 	_build_ground()
 	var n: int = data.obj_types.size()
 	for i in n:
@@ -531,12 +536,14 @@ func _spawn_player(peer: int, pname: String, color: int, pos: Vector2) -> Node2D
 	p.world = self
 	p.position = pos
 	players_node.add_child(p)
+	world3d.add_player(p)
 	return p
 
 
 func _despawn_player(peer: int) -> void:
 	var p := _get_player(peer)
 	if p != null:
+		world3d.remove_player(p)
 		p.queue_free()
 	# close any chests this player was viewing
 	if server:
@@ -811,6 +818,7 @@ func _spawn_object(id: int, type: int, cell: Vector2i, hp: int, state: int) -> v
 	objects[id] = o
 	if o.blocking:
 		object_at[cell] = id
+	world3d.add_object(o)
 
 
 func _remove_object(id: int) -> void:
@@ -820,6 +828,7 @@ func _remove_object(id: int) -> void:
 	if o.blocking and object_at.get(o.cell, -1) == id:
 		object_at.erase(o.cell)
 	objects.erase(id)
+	world3d.remove_object(id)
 	o.queue_free()
 
 
@@ -827,12 +836,14 @@ func _remove_object(id: int) -> void:
 func object_hit(id: int, hp: int) -> void:
 	if objects.has(id):
 		objects[id].on_hit(hp)
+		world3d.shake_object(id)
 
 
 @rpc("authority", "call_local", "reliable")
 func object_state(id: int, state: int) -> void:
 	if objects.has(id):
 		objects[id].set_state(state)
+		world3d.set_object_state(id, state)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -861,6 +872,7 @@ func _spawn_building(id: int, type: String, cell: Vector2i, hp: float, state: in
 		building_at[cell] = id
 		b.position = building_pos(cell)
 		buildings_node.add_child(b)
+	world3d.add_building(b)
 
 
 func _remove_building(id: int) -> void:
@@ -876,6 +888,7 @@ func _remove_building(id: int) -> void:
 	buildings.erase(id)
 	chest_items.erase(id)
 	chest_viewers.erase(id)
+	world3d.remove_building(b)
 	b.queue_free()
 
 
@@ -888,12 +901,14 @@ func spawn_building(id: int, type: String, cell: Vector2i, hp: float, state: int
 func building_hp(id: int, hp: float) -> void:
 	if buildings.has(id):
 		buildings[id].take_damage_visual(hp)
+		world3d.flash_building(buildings[id])
 
 
 @rpc("authority", "call_local", "reliable")
 func building_state(id: int, state: int) -> void:
 	if buildings.has(id):
 		buildings[id].set_state(state)
+		world3d.set_building_state(buildings[id], state)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -926,6 +941,7 @@ func _spawn_drop_node(id: int, item: String, count: int, pos: Vector2) -> void:
 	d.position = pos
 	drops_node.add_child(d)
 	drops[id] = d
+	world3d.add_drop(d)
 
 
 ## Host: put items on the ground for everyone to see.
@@ -942,6 +958,7 @@ func spawn_drop(id: int, item: String, count: int, pos: Vector2) -> void:
 @rpc("authority", "call_local", "reliable")
 func remove_drop(id: int) -> void:
 	if drops.has(id):
+		world3d.remove_drop(drops[id])
 		drops[id].queue_free()
 		drops.erase(id)
 
@@ -987,6 +1004,7 @@ func _spawn_enemy_node(id: int, kind: String, pos: Vector2, hp: float) -> void:
 	e.world = self
 	enemies_node.add_child(e)
 	enemies[id] = e
+	world3d.add_enemy(e)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -1001,6 +1019,7 @@ func enemy_removed(id: int, _by_death: bool) -> void:
 		return
 	var e: Node2D = enemies[id]
 	enemies.erase(id)
+	world3d.remove_enemy(e)
 	e.queue_free()
 
 
@@ -1700,21 +1719,25 @@ func _update_ghost() -> void:
 	hud.set_build_hint("", true)
 	var p := local_player()
 	if p == null or not world_ready or p.dead:
-		ghost.visible = false
+		world3d.update_ghost("", Vector2i.ZERO, false)
 		return
 	var s = inventory.slots[selected_slot] if selected_slot < inventory.slots.size() else null
 	var type := str(Items.get_item(str(s.id)).get("place", "")) if s != null else ""
 	if type.is_empty() or inventory_ui.visible or pause_menu.visible:
-		ghost.visible = false
+		world3d.update_ghost("", Vector2i.ZERO, false)
 		return
-	var cell := cell_of(get_global_mouse_position())
-	ghost.texture = Building.texture_for(type)
-	ghost.visible = ghost.texture != null
-	ghost.position = cell_center(cell) if type == "floor" else building_pos(cell)
-	ghost.offset = Vector2(0, -16) if type != "floor" else Vector2.ZERO
+	var cell := cell_of(mouse_ground_pos())
 	var ok := can_place(type, cell, p.position)
-	ghost.modulate = Color(0.4, 1.0, 0.4, 0.65) if ok else Color(1.0, 0.3, 0.3, 0.55)
+	world3d.update_ghost(type, cell, ok)
 	hud.set_build_hint(type, ok)
+
+
+## Position of the mouse cursor in game (2D) coordinates, via the 3D camera
+## ray hitting the terrain. Falls back to the 2D canvas when headless.
+func mouse_ground_pos() -> Vector2:
+	if world3d != null and is_instance_valid(world3d):
+		return world3d.mouse_ground_pos()
+	return get_global_mouse_position()
 
 
 ## ------------------------------------------------------------------ fx
@@ -1724,24 +1747,7 @@ func fx(kind: String, pos: Vector2) -> void:
 
 
 func _burst(pos: Vector2, color: Color, count: int, speed := 90.0) -> void:
-	var pt := CPUParticles2D.new()
-	pt.position = pos + Vector2(0, -12)
-	pt.amount = count
-	pt.lifetime = 0.45
-	pt.one_shot = true
-	pt.explosiveness = 1.0
-	pt.direction = Vector2(0, -1)
-	pt.spread = 70.0
-	pt.initial_velocity_min = speed * 0.5
-	pt.initial_velocity_max = speed
-	pt.gravity = Vector2(0, 260)
-	pt.scale_amount_min = 2.0
-	pt.scale_amount_max = 3.5
-	pt.color = color
-	pt.texture = _white_tex
-	pt.emitting = true
-	fx_node.add_child(pt)
-	get_tree().create_timer(0.9).timeout.connect(pt.queue_free)
+	world3d.burst(pos, color, count, speed)
 
 
 func _play_fx(kind: String, pos: Vector2) -> void:

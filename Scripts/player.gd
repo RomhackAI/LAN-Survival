@@ -181,7 +181,7 @@ func _primary_action() -> void:
 	var mouse_aim := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 	_aim_and_slash(mouse_aim)
 	if it.has("place"):
-		world.req_place(str(it.place), world.cell_of(get_global_mouse_position()))
+		world.req_place(str(it.place), world.cell_of(world.mouse_ground_pos()))
 	elif it.has("food") or it.has("drink") or it.has("heal"):
 		world.req_use(world.selected_slot)
 	else:
@@ -197,7 +197,7 @@ func _secondary_action() -> void:
 
 func _aim_vector(mouse: bool) -> Vector2:
 	if mouse:
-		var to_mouse := get_global_mouse_position() - global_position
+		var to_mouse: Vector2 = world.mouse_ground_pos() - global_position
 		if to_mouse.length() > 4.0:
 			return to_mouse.normalized()
 	match _facing:

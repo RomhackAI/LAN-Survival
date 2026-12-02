@@ -36,7 +36,7 @@ var join_code := ""                            # client: the code we send when j
 
 # ---- server browser (public games). Private games never contact this service.
 const LOBBY_API := "https://lan-s.rhack.workers.dev/api/lobbies"
-const BUILD_VERSION := 1
+const BUILD_VERSION := 2
 const LOBBY_HEARTBEAT := 15.0
 signal lobbies_changed                         # client: Network.lobbies was refreshed
 var lobby_api := LOBBY_API
@@ -71,6 +71,8 @@ func get_my_id() -> int:
 ## ---------------------------------------------------------------- hosting
 func host(port: int = PORT) -> Error:
 	var peer := WebSocketMultiplayerPeer.new()
+	peer.outbound_buffer_size = 1024 * 1024   # the world snapshot is ~50 KB
+	peer.inbound_buffer_size = 1024 * 1024
 	var err := peer.create_server(port)
 	if err != OK:
 		return err
@@ -93,6 +95,8 @@ func join(address: String, port: int = PORT) -> Error:
 	if OS.has_feature("web"):
 		url = web_adjust_url(url, address.strip_edges())
 	var peer := WebSocketMultiplayerPeer.new()
+	peer.outbound_buffer_size = 1024 * 1024
+	peer.inbound_buffer_size = 1024 * 1024
 	var err := peer.create_client(url)
 	if err != OK:
 		return err
@@ -448,6 +452,10 @@ func refresh_lobbies() -> void:
 	var url := "%s?version=%d" % [lobby_api, BUILD_VERSION]
 	if subnet != "":
 		url += "&subnet=" + subnet
+	elif OS.has_feature("web"):
+		# A web page served from a domain cannot know its subnet; ask for LAN
+		# games too so they are at least visible (marked as app-only in the UI).
+		url += "&include_lan=1"
 	lobby_status = "Loading..."
 	lobbies_changed.emit()
 	_http("GET", url, "", func(data: Variant) -> void:

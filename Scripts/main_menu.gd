@@ -174,8 +174,18 @@ func _refresh_lobby_list() -> void:
 	elif Network.lobby_status != "":
 		lobby_status.text = Network.lobby_status + " (you can still join with an address)"
 	var shown := 0
+	var lan_only := 0
 	for lobby in Network.lobbies:
 		if not _lobby_joinable(lobby):
+			# LAN game a browser tab cannot reach: still show it (greyed) so
+			# friends on the network know a game exists - join via the app or
+			# the host's website link.
+			lan_only += 1
+			lobby_list.add_item("%s    %d/%d players    Day %d    [LAN - app only]" % [
+				str(lobby.get("name", "?")), int(lobby.get("players", 0)), int(lobby.get("max_players", 8)), int(lobby.get("day", 1))], null, false)
+			var idx := lobby_list.item_count - 1
+			lobby_list.set_item_disabled(idx, true)
+			lobby_list.set_item_tooltip(idx, "This game runs on a local network and cannot be joined from a browser tab.\nJoin it with the desktop app, or open the website the host serves (tools/host_website_game.sh).")
 			continue
 		shown += 1
 		var where := "Internet" if str(lobby.get("scope", "")) == "internet" else "LAN"
@@ -184,11 +194,13 @@ func _refresh_lobby_list() -> void:
 		lobby_list.set_item_metadata(lobby_list.item_count - 1, lobby)
 		lobby_list.set_item_tooltip(lobby_list.item_count - 1, _lobby_address(lobby))
 	if shown == 0 and Network.lobby_status == "":
-		lobby_list.add_item("(no public games right now - host one!)", null, false)
-		lobby_list.set_item_disabled(0, true)
-		lobby_status.text = "Double-click a game to join"
-	else:
-		lobby_status.text = "Double-click a game to join"
+		if lan_only > 0:
+			lobby_list.add_item("(no joinable games here - the grey LAN games need the desktop app)", null, false)
+			lobby_list.set_item_disabled(lobby_list.item_count - 1, true)
+		else:
+			lobby_list.add_item("(no public games right now - host one!)", null, false)
+			lobby_list.set_item_disabled(0, true)
+	lobby_status.text = "Double-click a game to join"
 	if _autojoin_lobby and not _joining_lobby:
 		for lobby in Network.lobbies:
 			if _lobby_joinable(lobby):
@@ -219,7 +231,33 @@ func _on_join() -> void:
 	Settings.last_ip = ip_edit.text.strip_edges()
 	Settings.save_settings()
 	var port := int(port_edit.text) if port_edit.text.strip_edges().is_valid_int() else Network.PORT
+	if _web_join_is_blocked(ip_edit.text.strip_edges()):
+		return
 	join_requested.emit(ip_edit.text, port)
+
+
+## Browser build: an https page can only open wss:// connections. A plain LAN
+## game (ws://, or a bare IP that will be rewritten to wss://) can never be
+## joined from there - explain instead of failing with a cryptic timeout.
+func _web_join_is_blocked(address: String) -> bool:
+	if not is_web or _js("window.location.protocol") != "https:":
+		return false
+	# already TLS, or another scheme join() will normalise: let it try
+	if address.begins_with("wss://") or address.begins_with("https://"):
+		return false
+	if address.contains("://") and not address.begins_with("ws://"):
+		return false
+	var rest := address.substr(5) if address.begins_with("ws://") else address
+	var target := rest.split(":")[0].split("/")[0]
+	# a hostname (not an IP) is most likely a tunnel: wss on the default port works
+	if target != "" and not Network.is_ipv4(target):
+		return false
+	# the page itself relays the game (the LAN website): same-origin wss works
+	var page_host := _js("window.location.hostname")
+	if target == page_host and Network.is_ipv4(target):
+		return false
+	show_status("Browsers can only join games over wss:// (a tunnel or the host's own website).\nThis looks like a local ws:// game - ask the host to share their website or\ntunnel link (tools/host_website_game.sh), or join from the desktop app.", true)
+	return true
 
 
 func show_status(text: String, is_error := true) -> void:
