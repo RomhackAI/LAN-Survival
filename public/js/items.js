@@ -253,10 +253,12 @@ function blockIconCanvas(blockName) {
 		if (dark > 0) { ctx.fillStyle = 'rgba(0,0,0,' + dark + ')'; ctx.fillRect(0, 0, 1, 1); }
 		ctx.restore();
 	};
-	// top rhombus, left face, right face (unit square transforms)
-	drawFace(tileUVs('top'), [7.5 / 16, 3.75 / 16, -7.5 / 16, 3.75 / 16, 8 / 16, 0.5 / 16], 0);
-	drawFace(tileUVs('side'), [7.5 / 16, 3.75 / 16, 0, 8 / 16, 0.5 / 16, 4.25 / 16], 0.22);
-	drawFace(tileUVs('side'), [7.5 / 16, -3.75 / 16, 0, 8 / 16, 8 / 16, 8 / 16], 0.38);
+	// isometric cube in 16x16 pixels: top rhombus, left face, right face.
+	// the unit square (drawImage dest 0,0,1,1) maps through these matrices
+	// into the face parallelograms in canvas-pixel units.
+	drawFace(tileUVs('top'), [7.5, 3.75, -7.5, 3.75, 8, 0.5], 0);
+	drawFace(tileUVs('side'), [7.5, 3.75, 0, 8, 0.5, 4.25], 0.22);
+	drawFace(tileUVs('side'), [7.5, -3.75, 0, 8, 8, 8], 0.38);
 	return cv;
 }
 
@@ -296,9 +298,13 @@ function itemIconCanvas(itemId) {
 	}
 	return _iconCanvasCache[itemId];
 }
+const _iconURLCache = {};
 function itemIconURL(itemId) {
-	const cv = itemIconCanvas(itemId);
-	return cv ? cv.toDataURL() : null;
+	if (!_iconURLCache[itemId]) {
+		const cv = itemIconCanvas(itemId);
+		_iconURLCache[itemId] = cv ? cv.toDataURL() : null;
+	}
+	return _iconURLCache[itemId];
 }
 const _iconTexCache = {};
 function itemIconTexture(itemId) {

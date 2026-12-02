@@ -273,6 +273,24 @@ const UI = {
 	},
 
 	bindGlobal() {
+		const self = this;
+		document.addEventListener('mousedown', (e) => {
+			self._btns = self._btns || {};
+			self._btns[e.button] = true;
+			// clicking outside the panel with an item on the cursor drops it (MC-style)
+			if (self.open && self.cursor && !e.target.closest('.panel') && !e.target.closest('button') && !e.target.closest('input')) {
+				const left = self.game.player.inv.addStack(self.cursor);
+				if (left > 0) self.game.dropStack(self.cursor);
+				self.cursor = null;
+				self.drag = null;
+				self.renderCursor();
+				self.refreshOpen();
+			}
+		});
+		document.addEventListener('mouseup', (e) => {
+			if (self._btns) self._btns[e.button] = false;
+			self.dragEnd();
+		});
 		document.addEventListener('mousemove', (e) => {
 			if (this.cursor) {
 				this.els.cursorItem.style.left = (e.clientX - 20) + 'px';
@@ -309,6 +327,13 @@ const UI = {
 	 *   output → only take, never place
 	 *   onTake(stack) → called when contents removed (craft results)
 	 *   quick → quick-move destination
+	 *
+	 * Mouse model (Minecraft-style):
+	 *   - click a stack → pick it up (follows the cursor), click elsewhere → place
+	 *   - drag a stack (hold LMB, move, release) → moves the whole stack
+	 *   - drag across several slots → spreads items one per slot
+	 *   - right-click → take half / place one; right-drag → one per slot
+	 *   - shift-click → quick move
 	 */
 	mkSlot(getFn, setFn, opts) {
 		opts = opts || {};
@@ -323,23 +348,83 @@ const UI = {
 		el.append(img, cnt, dur);
 		const self = this;
 		const refresh = () => { self.renderStackInto(img, cnt, dur, getFn()); };
+		el._get = getFn; el._set = setFn; el._opts = opts; el._refresh = refresh;
 
 		el.addEventListener('mousedown', (e) => {
 			e.preventDefault();
-			e.stopPropagation();
+			// no stopPropagation: the document-level listeners track mouse buttons
+			// for the drag system (see bindGlobal)
 			if (e.button === 0) self.slotClick(el, getFn, setFn, opts, false, e.shiftKey);
 			else if (e.button === 2) self.slotClick(el, getFn, setFn, opts, true, false);
 			refresh();
 			self.game.audioNudge();
 		});
 		el.addEventListener('mouseenter', () => {
+			self._hoverSlot = el;
 			self._tooltipStack = getFn();
 			self.showTooltip(self._tooltipStack);
+			if (self.drag && el !== self.drag.from && self._btnHeld(self.drag.btn)) self.dragEnter(el);
 		});
-		el.addEventListener('mouseleave', () => { self._tooltipStack = null; self.els.tooltip.style.display = 'none'; });
-		el._refresh = refresh;
+		el.addEventListener('mouseleave', () => {
+			if (self._hoverSlot === el) self._hoverSlot = null;
+			self._tooltipStack = null;
+			self.els.tooltip.style.display = 'none';
+		});
 		refresh();
 		return el;
+	},
+
+	/** Is the given mouse button currently held? */
+	_btnHeld(btn) {
+		this._btns = this._btns || {};
+		return !!this._btns[btn];
+	},
+
+	/** A slot was entered while dragging: deposit one item (spread). */
+	dragEnter(el) {
+		const S = this.cursor;
+		if (!S || el._opts.output) return;
+		if (el._opts.filter && !el._opts.filter(S)) return;
+		const cur = el._get();
+		const max = itemStackMax(S.id);
+		if (!cur) {
+			el._set({ id: S.id, count: 1, dur: S.dur });
+			S.count -= 1;
+			this.drag.set.add(el);
+		} else if (cur.id === S.id && cur.count < max && !item(S.id)?.maxDur) {
+			cur.count += 1;
+			S.count -= 1;
+			this.drag.set.add(el);
+		}
+		if (S.count <= 0) { this.cursor = null; this.dragEnd(); }
+		this.renderCursor();
+		this.refreshOpen();
+	},
+
+	/** Finish a drag (on mouseup). */
+	dragEnd() {
+		if (!this.drag) return;
+		const drag = this.drag;
+		this.drag = null;
+		// single-target left drag: move the whole remaining stack there
+		if (drag.btn === 0 && drag.set.size === 1 && this._hoverSlot && drag.set.has(this._hoverSlot)) {
+			const el = this._hoverSlot;
+			const S = this.cursor;
+			if (S && !el._opts.output && !(el._opts.filter && !el._opts.filter(S))) {
+				const cur = el._get();
+				if (!cur) { el._set(S); this.cursor = null; }
+				else if (cur.id === S.id && !item(S.id)?.maxDur) {
+					const max = itemStackMax(S.id);
+					const n = Math.min(max - cur.count, S.count);
+					cur.count += n; S.count -= n;
+					el._set(cur);
+					if (S.count <= 0) this.cursor = null;
+				}
+			}
+		}
+		this.renderCursor();
+		this.refreshOpen();
+		this.game.markInvChanged();
 	},
 
 	slotClick(el, getFn, setFn, opts, rightBtn, shift) {
@@ -363,9 +448,12 @@ const UI = {
 			return;
 		}
 		if (!rightBtn) {
-			if (!S && cur) { this.cursor = cur; setFn(null); }
+			if (!S && cur) {
+				this.cursor = cur; setFn(null);
+				this.drag = { btn: 0, from: el, set: new Set() };   // drag starts with the pickup
+			}
 			else if (S && !cur) {
-				if (!opts.filter || opts.filter(S)) { setFn(S); this.cursor = null; }
+				if (!opts.filter || opts.filter(S)) { setFn(S); this.cursor = null; this.drag = null; }
 			}
 			else if (S && cur) {
 				if (S.id === cur.id && !item(S.id)?.maxDur) {
@@ -374,8 +462,10 @@ const UI = {
 					cur.count += n; S.count -= n;
 					if (S.count <= 0) this.cursor = null;
 					setFn(cur);
+					this.drag = null;
 				} else if (!opts.filter || opts.filter(S)) {
 					setFn(S); this.cursor = cur;
+					this.drag = { btn: 0, from: el, set: new Set() };
 				}
 			}
 		} else {
@@ -384,17 +474,20 @@ const UI = {
 				this.cursor = { id: cur.id, count: take, dur: cur.dur };
 				cur.count -= take;
 				setFn(cur.count > 0 ? cur : null);
+				this.drag = null;
 			} else if (S) {
 				if (!cur) {
 					if (!opts.filter || opts.filter(S)) {
 						setFn({ id: S.id, count: 1, dur: S.dur });
 						S.count -= 1;
 						if (S.count <= 0) this.cursor = null;
+						this.drag = { btn: 2, from: el, set: new Set() };   // right-drag spreads
 					}
 				} else if (cur.id === S.id && cur.count < itemStackMax(S.id) && !item(S.id)?.maxDur) {
 					cur.count += 1; S.count -= 1;
 					if (S.count <= 0) this.cursor = null;
 					setFn(cur);
+					this.drag = { btn: 2, from: el, set: new Set() };
 				}
 			}
 		}
