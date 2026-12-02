@@ -165,6 +165,29 @@ def run_checks(driver, errors, total_time, shot, mode):
     check("UI.craftResult && UI.craftResult.out === 'planks'", "crafting match works")
     driver.execute_script("UI.close();")
 
+    # no floating decorations (trees/grass must sit on real ground, not carved-away caves)
+    check("""
+        (function(){
+            const plantIds = new Set([blkId('tall_grass'), blkId('flower_poppy'), blkId('flower_dandelion'), blkId('flower_blue'), blkId('mushroom_brown'), blkId('mushroom_red'), blkId('sapling_oak'), blkId('sapling_pine'), blkId('sugar_cane'), blkId('pumpkin'), blkId('melon'), blkId('cactus')]);
+            const logO = blkId('log_oak'), logP = blkId('log_pine');
+            let floating = 0;
+            for (const [k, c] of game.world.chunks) {
+                if (!c.generated) continue;
+                for (let y = 1; y < WORLD_H; y++) {
+                    for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
+                        const id = c.blocks[(y * 16 + lz) * 16 + lx];
+                        if (id === 0) continue;
+                        const below = c.blocks[((y - 1) * 16 + lz) * 16 + lx];
+                        if (plantIds.has(id) && (below === 0 || below === blkId('water'))) floating++;
+                        if ((id === logO || id === logP) && below !== logO && below !== logP && !SOLID[below]) floating++;
+                    }
+                }
+            }
+            window.__floating = floating;
+            return floating === 0;
+        })()
+    """, "no floating trees/plants over caves")
+
 
 if __name__ == "__main__":
     main()

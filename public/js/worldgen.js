@@ -124,6 +124,18 @@ class WorldGen {
 					if (get(lx, y, lz) !== stone && get(lx, y, lz) !== dirt && get(lx, y, lz) !== sand && get(lx, y, lz) !== grass) continue;
 					if (this.isCave(x, y, z)) set(lx, y, lz, 0);
 				}
+				// heal the surface if a cave carved through it: exposed dirt becomes
+				// grass again so the world doesn't show raw dirt pits
+				if (!underwater && get(lx, h, lz) === 0) {
+					for (let y = h - 1; y > 2; y--) {
+						const b = get(lx, y, lz);
+						if (b === 0) continue;
+						if (b === dirt && (biome === 'plains' || biome === 'forest' || biome === 'snowy' || biome === 'beach' || biome === 'mountains')) {
+							set(lx, y, lz, biome === 'snowy' ? snowGrass : grass);
+						}
+						break;
+					}
+				}
 			}
 		}
 
@@ -178,6 +190,18 @@ class WorldGen {
 		const setW = (x, y, z, id) => world.genSetBlock(x, y, z, id, blocks, cx, cz);
 		const biomeAt = (x, z) => this.biomeAt(x, z);
 		const heightAt = (x, z) => this.heightAt(x, z);
+		const grass = blkId('grass'), dirt = blkId('dirt'), snowGrass = blkId('snow_grass'), sand = blkId('sand');
+		const cane = blkId('sugar_cane'), cactusB = blkId('cactus');
+		const get = (lx, y, lz) => blocks[(y * CHUNK + lz) * CHUNK + lx];
+
+		/** The real surface after caves: top solid block y, scanning the actual blocks. */
+		const topSolid = (lx, lz, fromY) => {
+			for (let y = Math.min(fromY, WORLD_H - 1); y > 0; y--) {
+				const b = blocks[(y * CHUNK + lz) * CHUNK + lx];
+				if (b !== 0 && SOLID[b]) return y;
+			}
+			return 0;
+		};
 
 		// trees
 		const treeCount = { forest: 7, plains: 1, snowy: 4, mountains: 1, desert: 0, beach: 0, ocean: 0 };
@@ -193,54 +217,81 @@ class WorldGen {
 			const isPine = b === 'snowy' || (b === 'mountains');
 			const ok = b === 'forest' || b === 'plains' || b === 'snowy' || b === 'mountains';
 			if (!ok) continue;
-			if (isPine) this.buildPine(setW, x, h + 1, z, 6 + rng.int(4), rng);
-			else this.buildOak(setW, x, h + 1, z, 4 + rng.int(3), rng);
+			// anchor to the actual (post-cave) surface; only grow on soil
+			const ground = topSolid(lx, lz, h + 1);
+			if (ground <= SEA + 1) continue;
+			const groundBlock = get(lx, ground, lz);
+			if (groundBlock !== grass && groundBlock !== dirt && groundBlock !== snowGrass) continue;
+			if (isPine) this.buildPine(setW, x, ground + 1, z, 6 + rng.int(4), rng);
+			else this.buildOak(setW, x, ground + 1, z, 4 + rng.int(3), rng);
 		}
 
 		// plants & flowers
 		const flowerTries = { plains: 7, forest: 3, snowy: 1, mountains: 1, desert: 0, beach: 0, ocean: 0 };
 		for (let i = 0; i < (flowerTries[biome0] || 0); i++) {
-			const x = cx * CHUNK + rng.int(16), z = cz * CHUNK + rng.int(16);
+			const lx = rng.int(16), lz = rng.int(16);
+			const x = cx * CHUNK + lx, z = cz * CHUNK + lz;
 			const h = heightAt(x, z);
 			if (h <= SEA || h > 46) continue;
 			if (biomeAt(x, z) !== 'plains' && biomeAt(x, z) !== 'forest' && rng.chance(0.5)) continue;
-			setW(x, h + 1, z, blkId(rng.pick(['flower_poppy', 'flower_dandelion', 'flower_blue'])));
+			const ground = topSolid(lx, lz, h + 1);
+			if (ground <= SEA) continue;
+			const gb = get(lx, ground, lz);
+			if (gb !== grass && gb !== dirt && gb !== snowGrass) continue;
+			setW(x, ground + 1, z, blkId(rng.pick(['flower_poppy', 'flower_dandelion', 'flower_blue'])));
 		}
 		const grassTries = { plains: 16, forest: 7, snowy: 2, mountains: 1, desert: 0, beach: 0, ocean: 0 };
 		for (let i = 0; i < (grassTries[biome0] || 0); i++) {
-			const x = cx * CHUNK + rng.int(16), z = cz * CHUNK + rng.int(16);
+			const lx = rng.int(16), lz = rng.int(16);
+			const x = cx * CHUNK + lx, z = cz * CHUNK + lz;
 			const h = heightAt(x, z);
 			if (h <= SEA || h > 46) continue;
-			setW(x, h + 1, z, blkId('tall_grass'));
+			const ground = topSolid(lx, lz, h + 1);
+			if (ground <= SEA) continue;
+			const gb = get(lx, ground, lz);
+			if (gb !== grass && gb !== dirt && gb !== snowGrass) continue;
+			setW(x, ground + 1, z, blkId('tall_grass'));
 		}
 
 		// pumpkins / melons
 		if ((biome0 === 'plains' || biome0 === 'forest') && rng.chance(0.06)) {
-			const x = cx * CHUNK + rng.int(16), z = cz * CHUNK + rng.int(16);
+			const lx = rng.int(16), lz = rng.int(16);
+			const x = cx * CHUNK + lx, z = cz * CHUNK + lz;
 			const h = heightAt(x, z);
-			if (h > SEA && h < 44) setW(x, h + 1, z, blkId(rng.chance(0.7) ? 'pumpkin' : 'melon'));
+			if (h > SEA && h < 44) {
+				const ground = topSolid(lx, lz, h + 1);
+				const gb = ground > SEA ? get(lx, ground, lz) : 0;
+				if (gb === grass || gb === dirt) setW(x, ground + 1, z, blkId(rng.chance(0.7) ? 'pumpkin' : 'melon'));
+			}
 		}
 
 		// cactus & dead-ish shrubs in desert
 		if (biome0 === 'desert') {
 			for (let i = 0; i < 4; i++) {
-				const x = cx * CHUNK + rng.int(16), z = cz * CHUNK + rng.int(16);
+				const lx = rng.int(16), lz = rng.int(16);
+				const x = cx * CHUNK + lx, z = cz * CHUNK + lz;
 				const h = heightAt(x, z);
 				if (h <= SEA || h > 46) continue;
+				const ground = topSolid(lx, lz, h + 1);
+				if (get(lx, ground, lz) !== sand && get(lx, ground, lz) !== cactusB) continue;
 				const n = 1 + rng.int(3);
-				for (let k = 0; k < n; k++) setW(x, h + 1 + k, z, blkId('cactus'));
+				for (let k = 0; k < n; k++) setW(x, ground + 1 + k, z, blkId('cactus'));
 			}
 		}
 
 		// sugar cane near water
 		for (let i = 0; i < 6; i++) {
-			const x = cx * CHUNK + rng.int(16), z = cz * CHUNK + rng.int(16);
+			const lx = rng.int(16), lz = rng.int(16);
+			const x = cx * CHUNK + lx, z = cz * CHUNK + lz;
 			const h = heightAt(x, z);
 			if (h !== SEA && h !== SEA + 1) continue;
 			const nearWater = heightAt(x + 1, z) < SEA || heightAt(x - 1, z) < SEA || heightAt(x, z + 1) < SEA || heightAt(x, z - 1) < SEA;
 			if (!nearWater) continue;
+			const ground = topSolid(lx, lz, h + 1);
+			const gb = get(lx, ground, lz);
+			if (gb !== sand && gb !== grass && gb !== dirt && gb !== cane) continue;
 			const n = 1 + rng.int(3);
-			for (let k = 0; k < n; k++) setW(x, h + 1 + k, z, blkId('sugar_cane'));
+			for (let k = 0; k < n; k++) setW(x, ground + 1 + k, z, blkId('sugar_cane'));
 		}
 
 		// clay patches under shallow water

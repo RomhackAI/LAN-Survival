@@ -1267,7 +1267,7 @@ window.addEventListener('load', () => {
 	UI.show('title');
 	UI.refreshWorlds();
 	// expose internals for debugging / testing (execute_script can't see lexical globals)
-	Object.assign(window, { B, I, RECIPES, UI, World, WorldGen, Player, Inv, Mesher, Sfx, Game, MOB_DEFS, Mob, MobManager, DropManager, Effects, DayNight, Projectiles, SaveDB, blk, blkId, item, blockDrops, matchRecipe, getSmeltResult, serializeWorld, deserializeWorld });
+	Object.assign(window, { B, I, RECIPES, UI, World, WorldGen, Player, Inv, Mesher, Sfx, Game, MOB_DEFS, Mob, MobManager, DropManager, Effects, DayNight, Projectiles, SaveDB, blk, blkId, item, blockDrops, matchRecipe, getSmeltResult, serializeWorld, deserializeWorld, CHUNK, WORLD_H, SEA, SOLID, OPAQUE });
 });
 window.addEventListener('beforeunload', () => {
 	if (window.game && window.game.world) window.game.saveNow();
