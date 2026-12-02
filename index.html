@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+	// early error capture for debugging / smoke tests
+	window.__errors = [];
+	window.addEventListener('error', (e) => {
+		window.__errors.push(String(e.message) + ' @ ' + (e.filename || '').split('/').pop() + ':' + (e.lineno || 0));
+	});
+	window.addEventListener('unhandledrejection', (e) => window.__errors.push('rejection: ' + String(e.reason)));
+</script>
+<title>WebSurvival — a Minecraft-style survival game in your browser</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<!-- ============================ HUD ============================ -->
+<div id="hud">
+	<div id="crosshair"></div>
+	<div id="hotbar"></div>
+	<div id="statsRows">
+		<div id="hearts"></div>
+		<div id="armorRow"></div>
+	</div>
+	<div id="hungerRow"><div id="airRow"></div><div id="hunger"></div></div>
+	<div id="itemName"></div>
+	<div id="toast"></div>
+	<div id="debug"></div>
+	<div id="vignette"></div>
+	<div id="waterOverlay"></div>
+</div>
+
+<!-- ============================ screens ============================ -->
+<div id="titleScreen" class="screen">
+	<div class="panel big">
+		<h1>WebSurvival</h1>
+		<p class="dim">A Minecraft-style survival game that runs entirely in your browser.<br>
+		Gather, craft, build, farm, explore caves &amp; survive the night.</p>
+		<div id="titleWorlds"></div>
+		<div class="rowForm">
+			<input id="worldName" type="text" placeholder="World name" maxlength="24" value="">
+			<input id="worldSeed" type="text" placeholder="Seed (blank = random)">
+		</div>
+		<div class="rowForm">
+			<select id="worldMode">
+				<option value="survival">Survival</option>
+				<option value="creative">Creative</option>
+			</select>
+			<button id="btnNewWorld" class="primary">Create New World</button>
+		</div>
+		<div class="rowBtns">
+			<button id="btnSettings">Settings</button>
+			<button id="btnControls">Controls</button>
+		</div>
+		<p class="dim small">Tip: press F to switch between first-person and bird's-eye view.</p>
+	</div>
+</div>
+
+<div id="settingsScreen" class="screen hidden">
+	<div class="panel">
+		<h2>Settings</h2>
+		<div class="settingRow"><label>Render distance</label><input type="range" id="setDist" min="2" max="9" step="1"><span id="setDistVal"></span></div>
+		<div class="settingRow"><label>Field of view</label><input type="range" id="setFov" min="60" max="110" step="1"><span id="setFovVal"></span></div>
+		<div class="settingRow"><label>Mouse sensitivity</label><input type="range" id="setSens" min="0.2" max="3" step="0.1"><span id="setSensVal"></span></div>
+		<div class="settingRow"><label>Volume</label><input type="range" id="setVol" min="0" max="1" step="0.05"><span id="setVolVal"></span></div>
+		<div class="settingRow"><label>Invert mouse Y</label><input type="checkbox" id="setInvert"></div>
+		<button id="btnSettingsBack" class="primary">Done</button>
+	</div>
+</div>
+
+<div id="pauseScreen" class="screen hidden">
+	<div class="panel">
+		<h2>Game Paused</h2>
+		<button id="btnResume" class="primary">Back to Game</button>
+		<button id="btnPauseSettings">Settings</button>
+		<button id="btnQuit">Save &amp; Quit to Title</button>
+		<p class="dim small">The world autosaves every 20 s and when you pause.</p>
+	</div>
+</div>
+
+<div id="deathScreen" class="screen hidden">
+	<div class="panel death">
+		<h1>You Died!</h1>
+		<p class="dim" id="deathInfo">Your items were dropped where you fell.</p>
+		<button id="btnRespawn" class="primary">Respawn</button>
+		<button id="btnDeathTitle">Title Screen</button>
+	</div>
+</div>
+
+<div id="invScreen" class="screen container hidden"></div>
+<div id="tableScreen" class="screen container hidden"></div>
+<div id="furnaceScreen" class="screen container hidden"></div>
+<div id="chestScreen" class="screen container hidden"></div>
+<div id="creativeScreen" class="screen container hidden"></div>
+
+<div id="signScreen" class="screen hidden">
+	<div class="panel">
+		<h2>Write on Sign</h2>
+		<textarea id="signText" rows="3" maxlength="120" placeholder="Sign text..."></textarea>
+		<div class="rowBtns">
+			<button id="signSave" class="primary">Save</button>
+			<button id="signCancel">Cancel</button>
+		</div>
+	</div>
+</div>
+
+<div id="loadingScreen" class="screen hidden">
+	<div class="panel">
+		<h2 id="loadText">Loading...</h2>
+		<div class="loadBarWrap"><div id="loadBar"></div></div>
+	</div>
+</div>
+
+<div id="sleepFade"></div>
+<div id="tooltip"></div>
+<div id="cursorItem"></div>
+
+<!-- ============================ scripts ============================ -->
+<script src="js/three.min.js"></script>
+<script src="js/rng.js"></script>
+<script src="js/blocks.js"></script>
+<script src="js/textures.js"></script>
+<script src="js/items.js"></script>
+<script src="js/worldgen.js"></script>
+<script src="js/world.js"></script>
+<script src="js/mesher.js"></script>
+<script src="js/crafting.js"></script>
+<script src="js/sfx.js"></script>
+<script src="js/player.js"></script>
+<script src="js/drops.js"></script>
+<script src="js/effects.js"></script>
+<script src="js/daynight.js"></script>
+<script src="js/projectiles.js"></script>
+<script src="js/mobs.js"></script>
+<script src="js/save.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

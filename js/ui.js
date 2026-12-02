@@ -1,0 +1,881 @@
+/* All DOM UI: HUD, inventory/crafting/furnace/chest/creative screens, menus. */
+'use strict';
+
+const UI = {
+	game: null,
+	cursor: null,          // stack held by the mouse
+	open: null,             // current screen name
+	craft: null,            // {grid: [], w}
+	chestKey: null,
+	furnaceKey: null,
+	tableGrid: null,
+	dirty: true,
+	toastT: 0,
+	_heartImgs: [], _hungerImgs: [], _armorImgs: [], _airImgs: [],
+	_hotbarSlots: [],
+	_settings: null,
+
+	init(game) {
+		this.game = game;
+		const $ = (id) => document.getElementById(id);
+		this.els = {
+			hud: $('hud'), hotbar: $('hotbar'), hearts: $('hearts'), armorRow: $('armorRow'),
+			hunger: $('hunger'), airRow: $('airRow'), toast: $('toast'), itemName: $('itemName'),
+			debug: $('debug'), vignette: $('vignette'), waterOverlay: $('waterOverlay'),
+			title: $('titleScreen'), settings: $('settingsScreen'), pause: $('pauseScreen'),
+			death: $('deathScreen'), inv: $('invScreen'), table: $('tableScreen'),
+			furnace: $('furnaceScreen'), chest: $('chestScreen'), creative: $('creativeScreen'),
+			sign: $('signScreen'), loading: $('loadingScreen'), loadBar: $('loadBar'), loadText: $('loadText'),
+			tooltip: $('tooltip'), cursorItem: $('cursorItem'), crosshair: $('crosshair'),
+			sleepFade: $('sleepFade'), titleWorlds: $('titleWorlds'),
+		};
+		this._settings = this.loadSettings();
+		this.buildHotbar();
+		this.buildStats();
+		this.bindTitle();
+		this.bindPause();
+		this.bindSettings();
+		this.bindGlobal();
+	},
+
+	/* ================================================================ settings */
+	loadSettings() {
+		const def = { renderDist: 5, fov: 75, sens: 1.0, invertY: false, volume: 0.6, showFps: false };
+		try { return Object.assign(def, JSON.parse(localStorage.getItem('wsSettings') || '{}')); }
+		catch (e) { return def; }
+	},
+	saveSettings() { localStorage.setItem('wsSettings', JSON.stringify(this._settings)); },
+	get settings() { return this._settings; },
+
+	/* ================================================================ HUD */
+	buildHotbar() {
+		const hb = this.els.hotbar;
+		hb.innerHTML = '';
+		this._hotbarSlots = [];
+		for (let i = 0; i < 9; i++) {
+			const el = document.createElement('div');
+			el.className = 'slot hotslot';
+			const img = document.createElement('img');
+			img.draggable = false;
+			const cnt = document.createElement('span');
+			cnt.className = 'count';
+			const dur = document.createElement('div');
+			dur.className = 'durbar';
+			const key = document.createElement('span');
+			key.className = 'slotkey';
+			key.textContent = String(i + 1);
+			el.append(img, cnt, dur, key);
+			hb.appendChild(el);
+			this._hotbarSlots.push({ el, img, cnt, dur });
+		}
+	},
+
+	buildStats() {
+		const mkRow = (parent, n) => {
+			const arr = [];
+			for (let i = 0; i < n; i++) {
+				const img = document.createElement('img');
+				img.draggable = false;
+				parent.appendChild(img);
+				arr.push(img);
+			}
+			return arr;
+		};
+		this._heartImgs = mkRow(this.els.hearts, 10);
+		this._hungerImgs = mkRow(this.els.hunger, 10);
+		this._armorImgs = mkRow(this.els.armorRow, 10);
+		this._airImgs = mkRow(this.els.airRow, 10);
+	},
+
+	updateHUD(player) {
+		// hearts
+		for (let i = 0; i < 10; i++) {
+			const v = player.hp - i * 2;
+			this._heartImgs[i].src = v >= 2 ? ICONS.heartFull : v >= 1 ? ICONS.heartHalf : ICONS.heartEmpty;
+			this._heartImgs[i].className = player.hp <= 4 ? 'shake' : '';
+		}
+		// hunger
+		for (let i = 0; i < 10; i++) {
+			const v = player.hunger - i * 2;
+			this._hungerImgs[9 - i].src = v >= 2 ? ICONS.foodFull : v >= 1 ? ICONS.foodHalf : ICONS.foodEmpty;
+		}
+		// armor
+		const ap = player.armorPoints();
+		for (let i = 0; i < 10; i++) {
+			this._armorImgs[i].style.visibility = ap > i * 2 ? 'visible' : 'hidden';
+		}
+		// air
+		const showAir = player.air < player.maxAir - 0.1;
+		this.els.airRow.style.display = showAir ? 'flex' : 'none';
+		if (showAir) for (let i = 0; i < 10; i++) {
+			this._airImgs[9 - i].src = player.air >= i + 1 ? ICONS.bubble : ICONS.bubbleEmpty;
+			this._airImgs[9 - i].style.visibility = player.air >= i + 1 ? 'visible' : 'hidden';
+		}
+		// hotbar
+		for (let i = 0; i < 9; i++) {
+			const s = player.inv.get(i);
+			const hs = this._hotbarSlots[i];
+			hs.el.classList.toggle('selected', i === player.selected);
+			this.renderStackInto(hs.img, hs.cnt, hs.dur, s);
+		}
+	},
+
+	renderStackInto(img, cnt, dur, s) {
+		if (s) {
+			img.src = itemIconURL(s.id) || '';
+			img.style.display = 'block';
+			cnt.textContent = s.count > 1 ? s.count : '';
+			const def = item(s.id);
+			if (def && def.maxDur && s.dur < def.maxDur) {
+				dur.style.display = 'block';
+				const f = s.dur / def.maxDur;
+				dur.style.width = Math.max(2, f * 36) + 'px';
+				dur.style.background = f > 0.5 ? '#5ae05a' : f > 0.2 ? '#e0c04a' : '#e05050';
+			} else dur.style.display = 'none';
+		} else {
+			img.style.display = 'none';
+			cnt.textContent = '';
+			dur.style.display = 'none';
+		}
+	},
+
+	toast(msg) {
+		this.els.toast.textContent = msg;
+		this.els.toast.style.opacity = '1';
+		this.toastT = 2.4;
+	},
+	itemNameToast(name) {
+		this.els.itemName.textContent = name;
+		this.els.itemName.style.opacity = '1';
+		this._itemNameT = 1.6;
+	},
+	tick(dt) {
+		if (this.toastT > 0) {
+			this.toastT -= dt;
+			if (this.toastT <= 0) this.els.toast.style.opacity = '0';
+		}
+		if (this._itemNameT > 0) {
+			this._itemNameT -= dt;
+			if (this._itemNameT <= 0) this.els.itemName.style.opacity = '0';
+		}
+	},
+
+	showHUD(v) { this.els.hud.style.display = v ? 'block' : 'none'; },
+
+	/* ================================================================ title */
+	bindTitle() {
+		const g = this.game;
+		document.getElementById('btnNewWorld').onclick = () => {
+			const name = (document.getElementById('worldName').value || 'New World').slice(0, 24);
+			const seedStr = document.getElementById('worldSeed').value.trim();
+			let seed = 0;
+			if (seedStr) {
+				if (/^-?\d+$/.test(seedStr)) seed = parseInt(seedStr) >>> 0;
+				else { for (let i = 0; i < seedStr.length; i++) seed = (Math.imul(seed, 31) + seedStr.charCodeAt(i)) >>> 0; }
+			} else seed = (Math.random() * 0xffffffff) >>> 0;
+			const mode = document.getElementById('worldMode').value;
+			this.game.startWorld({ name, seed, mode });
+		};
+		document.getElementById('btnSettings').onclick = () => this.show('settings');
+		document.getElementById('btnSettingsBack').onclick = () => this.show('title');
+		document.getElementById('btnControls').onclick = () => {
+			this.toast(''); alert('Controls:\nWASD move | Space jump | Shift sneak | Ctrl sprint\nMouse look | LMB dig/attack | RMB place/use | MMB pick block\n1-9 & wheel hotbar | E inventory | Q drop | F camera mode\nF3 debug | Esc pause | Type / in world name for fun');
+		};
+	},
+
+	async refreshWorlds() {
+		const list = await SaveDB.listWorlds();
+		const box = this.els.titleWorlds;
+		box.innerHTML = '';
+		if (list.length === 0) {
+			box.innerHTML = '<div class="dim">No saved worlds yet - create one below!</div>';
+			return;
+		}
+		for (const w of list) {
+			const row = document.createElement('div');
+			row.className = 'worldRow';
+			const info = document.createElement('div');
+			info.className = 'worldInfo';
+			const when = w.playedAt ? new Date(w.playedAt).toLocaleString() : '?';
+			const pos = w.playerPos ? `${Math.floor(w.playerPos.x)}, ${Math.floor(w.playerPos.y)}, ${Math.floor(w.playerPos.z)}` : '?';
+			info.innerHTML = `<b>${escapeHtml(w.name)}</b><span class="dim">${w.mode} | seed ${w.seed} | ${when}<br>at ${pos}</span>`;
+			const play = document.createElement('button');
+			play.textContent = 'Play';
+			play.onclick = async () => {
+				const data = await SaveDB.loadWorld(w.name);
+				if (data) this.game.startWorld({ name: w.name, seed: w.seed, mode: data.mode, save: data });
+			};
+			const del = document.createElement('button');
+			del.textContent = '✕';
+			del.className = 'danger';
+			del.onclick = async () => { await SaveDB.deleteWorld(w.name); this.refreshWorlds(); };
+			row.append(info, play, del);
+			box.appendChild(row);
+		}
+	},
+
+	/* ================================================================ pause */
+	bindPause() {
+		document.getElementById('btnResume').onclick = () => this.game.setPaused(false);
+		document.getElementById('btnPauseSettings').onclick = () => this.show('settings');
+		document.getElementById('btnQuit').onclick = () => this.game.quitToTitle();
+		document.getElementById('btnRespawn').onclick = () => this.game.respawnPlayer();
+		document.getElementById('btnDeathTitle').onclick = () => this.game.quitToTitle();
+	},
+
+	bindSettings() {
+		const s = this._settings;
+		const bindRange = (id, key, fmt, cb) => {
+			const el = document.getElementById(id);
+			const out = document.getElementById(id + 'Val');
+			el.value = s[key];
+			out.textContent = fmt(s[key]);
+			el.oninput = () => {
+				s[key] = parseFloat(el.value);
+				out.textContent = fmt(s[key]);
+				this.saveSettings();
+				if (cb) cb(s[key]);
+			};
+		};
+		bindRange('setDist', 'renderDist', (v) => v + ' chunks', (v) => this.game.applySettings());
+		bindRange('setFov', 'fov', (v) => v + '°', () => this.game.applySettings());
+		bindRange('setSens', 'sens', (v) => v.toFixed(1) + 'x');
+		bindRange('setVol', 'volume', (v) => Math.round(v * 100) + '%', (v) => Sfx.setVolume(v));
+		const inv = document.getElementById('setInvert');
+		inv.checked = s.invertY;
+		inv.onchange = () => { s.invertY = inv.checked; this.saveSettings(); };
+	},
+
+	/* ================================================================ screens */
+	show(name) {
+		this.close();
+		this.open = name;
+		const map = { title: this.els.title, settings: this.els.settings, pause: this.els.pause, death: this.els.death, inv: this.els.inv, table: this.els.table, furnace: this.els.furnace, chest: this.els.chest, creative: this.els.creative, loading: this.els.loading, sign: this.els.sign };
+		if (map[name]) map[name].classList.remove('hidden');
+		this.game.onScreenChanged(name);
+	},
+
+	close() {
+		if (this.open === 'inv' || this.open === 'table') this.returnCraftItems();
+		if (this.cursor) {
+			const left = this.game.player.inv.addStack(this.cursor);
+			if (left > 0) this.game.dropStack(this.cursor);
+			this.cursor = null;
+			this.renderCursor();
+		}
+		for (const el of [this.els.title, this.els.settings, this.els.pause, this.els.death, this.els.inv, this.els.table, this.els.furnace, this.els.chest, this.els.creative, this.els.sign])
+			el.classList.add('hidden');
+		const wasOpen = this.open;
+		this.open = null;
+		this.chestKey = null;
+		this.furnaceKey = null;
+		if (wasOpen) this.game.onScreenChanged(null);
+	},
+
+	bindGlobal() {
+		document.addEventListener('mousemove', (e) => {
+			if (this.cursor) {
+				this.els.cursorItem.style.left = (e.clientX - 20) + 'px';
+				this.els.cursorItem.style.top = (e.clientY - 20) + 'px';
+			}
+			if (this._tooltipStack && this.open) {
+				this.els.tooltip.style.left = (e.clientX + 14) + 'px';
+				this.els.tooltip.style.top = (e.clientY + 14) + 'px';
+			}
+		});
+	},
+
+	renderCursor() {
+		const el = this.els.cursorItem;
+		if (this.cursor) {
+			el.style.display = 'block';
+			el.innerHTML = '';
+			const img = document.createElement('img');
+			img.src = itemIconURL(this.cursor.id) || '';
+			el.appendChild(img);
+			if (this.cursor.count > 1) {
+				const c = document.createElement('span');
+				c.className = 'count';
+				c.textContent = this.cursor.count;
+				el.appendChild(c);
+			}
+		} else el.style.display = 'none';
+	},
+
+	/* ================================================================ slot factory */
+	/**
+	 * Create a slot element bound to get/set. opts:
+	 *   filter(stack) → can this stack be placed here?
+	 *   output → only take, never place
+	 *   onTake(stack) → called when contents removed (craft results)
+	 *   quick → quick-move destination
+	 */
+	mkSlot(getFn, setFn, opts) {
+		opts = opts || {};
+		const el = document.createElement('div');
+		el.className = 'slot';
+		const img = document.createElement('img');
+		img.draggable = false;
+		const cnt = document.createElement('span');
+		cnt.className = 'count';
+		const dur = document.createElement('div');
+		dur.className = 'durbar';
+		el.append(img, cnt, dur);
+		const self = this;
+		const refresh = () => { self.renderStackInto(img, cnt, dur, getFn()); };
+
+		el.addEventListener('mousedown', (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			if (e.button === 0) self.slotClick(el, getFn, setFn, opts, false, e.shiftKey);
+			else if (e.button === 2) self.slotClick(el, getFn, setFn, opts, true, false);
+			refresh();
+			self.game.audioNudge();
+		});
+		el.addEventListener('mouseenter', () => {
+			self._tooltipStack = getFn();
+			self.showTooltip(self._tooltipStack);
+		});
+		el.addEventListener('mouseleave', () => { self._tooltipStack = null; self.els.tooltip.style.display = 'none'; });
+		el._refresh = refresh;
+		refresh();
+		return el;
+	},
+
+	slotClick(el, getFn, setFn, opts, rightBtn, shift) {
+		const cur = getFn();
+		const S = this.cursor;
+		if (opts.output) {
+			// take-only (craft result / furnace output)
+			if (!cur) return;
+			if (shift) { opts.quickAll && opts.quickAll(); }
+			else if (!S) { this.cursor = cur; setFn(null); opts.onTake && opts.onTake(); }
+			else if (S.id === cur.id && S.count + cur.count <= itemStackMax(cur.id)) {
+				S.count += cur.count; setFn(null); opts.onTake && opts.onTake();
+			}
+			this.renderCursor();
+			this.refreshOpen();
+			return;
+		}
+		if (shift && cur && opts.quickMove) {
+			opts.quickMove(cur, () => setFn(null));
+			this.refreshOpen();
+			return;
+		}
+		if (!rightBtn) {
+			if (!S && cur) { this.cursor = cur; setFn(null); }
+			else if (S && !cur) {
+				if (!opts.filter || opts.filter(S)) { setFn(S); this.cursor = null; }
+			}
+			else if (S && cur) {
+				if (S.id === cur.id && !item(S.id)?.maxDur) {
+					const max = itemStackMax(S.id);
+					const n = Math.min(max - cur.count, S.count);
+					cur.count += n; S.count -= n;
+					if (S.count <= 0) this.cursor = null;
+					setFn(cur);
+				} else if (!opts.filter || opts.filter(S)) {
+					setFn(S); this.cursor = cur;
+				}
+			}
+		} else {
+			if (!S && cur) {
+				const take = Math.ceil(cur.count / 2);
+				this.cursor = { id: cur.id, count: take, dur: cur.dur };
+				cur.count -= take;
+				setFn(cur.count > 0 ? cur : null);
+			} else if (S) {
+				if (!cur) {
+					if (!opts.filter || opts.filter(S)) {
+						setFn({ id: S.id, count: 1, dur: S.dur });
+						S.count -= 1;
+						if (S.count <= 0) this.cursor = null;
+					}
+				} else if (cur.id === S.id && cur.count < itemStackMax(S.id) && !item(S.id)?.maxDur) {
+					cur.count += 1; S.count -= 1;
+					if (S.count <= 0) this.cursor = null;
+					setFn(cur);
+				}
+			}
+		}
+		this.renderCursor();
+		this.refreshOpen();
+		this.game.markInvChanged();
+	},
+
+	showTooltip(s) {
+		const t = this.els.tooltip;
+		if (!s || !this.open) { t.style.display = 'none'; return; }
+		const def = item(s.id);
+		if (!def) { t.style.display = 'none'; return; }
+		let html = `<b>${escapeHtml(def.label)}</b>`;
+		if (def.tool) html += `<br>${cap(def.tool.kind)} | ${def.tool.damage} damage | speed ${def.tool.speed}x`;
+		if (def.armor) html += `<br>+${def.armor.points} armor`;
+		if (def.food) html += `<br>Restores ${def.food.hunger / 2} hunger`;
+		if (def.place) html += `<br>Places ${escapeHtml(B.map[def.place]?.label || def.place)}`;
+		if (def.maxDur) html += `<br>Durability ${s.dur}/${def.maxDur}`;
+		if (fuelOf(s.id)) html += `<br>Fuel: ${Math.round(fuelOf(s.id) / 8)} items smelted`;
+		t.innerHTML = html;
+		t.style.display = 'block';
+	},
+
+	/* ================================================================ inventory screens */
+	buildInventoryScreen(player, table) {
+		const w = table ? 3 : 2;
+		this.craft = { grid: new Array(w * w).fill(null), w };
+		const panel = document.createElement('div');
+		panel.className = 'panel';
+		const screenEl = table ? this.els.table : this.els.inv;
+		screenEl.innerHTML = '';
+		screenEl.appendChild(panel);
+		const title = document.createElement('div');
+		title.className = 'panelTitle';
+		title.textContent = table ? 'Crafting Table' : 'Inventory';
+		panel.appendChild(title);
+
+		const wrap = document.createElement('div');
+		wrap.className = 'invLayout';
+		// top row: armor + craft grid
+		const top = document.createElement('div');
+		top.className = 'invTop';
+		if (!table) {
+			const armorBox = document.createElement('div');
+			armorBox.className = 'armorBox';
+			const labels = ['Helmet', 'Chestplate', 'Leggings', 'Boots'];
+			for (let i = 0; i < 4; i++) {
+				const slot = this.mkSlot(() => player.armor.get(i), (s) => player.armor.set(i, s), {
+					filter: (s) => item(s.id) && item(s.id).armor && item(s.id).armor.slot === i,
+					quickMove: null,
+				});
+				slot.title = labels[i];
+				armorBox.appendChild(slot);
+			}
+			top.appendChild(armorBox);
+		}
+		// craft grid
+		const craftBox = document.createElement('div');
+		craftBox.className = 'craftBox';
+		const grid = document.createElement('div');
+		grid.className = 'craftGrid';
+		grid.style.gridTemplateColumns = `repeat(${w}, 1fr)`;
+		for (let i = 0; i < w * w; i++) {
+			const idx = i;
+			const slot = this.mkSlot(
+				() => this.craft.grid[idx],
+				(s) => { this.craft.grid[idx] = s; this.updateCraftResult(player); },
+				{}
+			);
+			grid.appendChild(slot);
+		}
+		craftBox.appendChild(grid);
+		const arrow = document.createElement('div');
+		arrow.className = 'craftArrow';
+		arrow.textContent = '→';
+		craftBox.appendChild(arrow);
+		// result slot
+		const res = this.mkSlot(
+			() => this.craftResult,
+			() => {},
+			{
+				output: true,
+				onTake: () => { consumeGrid(this.craft.grid, w); this.updateCraftResult(player); },
+				quickAll: () => {
+					let guard = 0;
+					while (this.craftResult && guard++ < 64) {
+						const left = player.inv.add(this.craftResult.out, this.craftResult.count);
+						if (left > 0) break;
+						consumeGrid(this.craft.grid, w);
+						this.updateCraftResult(player);
+						if (!this.craftResult) break;
+					}
+					Sfx.play('craft', 1);
+				},
+			}
+		);
+		res.classList.add('resultSlot');
+		craftBox.appendChild(res);
+		top.appendChild(craftBox);
+		wrap.appendChild(top);
+
+		// main inventory 27
+		const main = document.createElement('div');
+		main.className = 'invGrid';
+		for (let i = 9; i < 36; i++) {
+			const idx = i;
+			main.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), {
+				quickMove: (stack, clear) => {
+					if (table || this.open === 'inv') {
+						// move to hotbar
+						const left = this.moveToRange(player, stack, 0, 9);
+						if (left === 0) clear();
+					}
+				},
+			}));
+		}
+		wrap.appendChild(main);
+		// hotbar 9
+		const hb = document.createElement('div');
+		hb.className = 'invGrid hotrow';
+		for (let i = 0; i < 9; i++) {
+			const idx = i;
+			hb.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), {
+				quickMove: (stack, clear) => {
+					const left = this.moveToRange(player, stack, 9, 36);
+					if (left === 0) clear();
+				},
+			}));
+		}
+		wrap.appendChild(hb);
+		panel.appendChild(wrap);
+		this.updateCraftResult(player);
+	},
+
+	moveToRange(player, stack, a, b) {
+		let count = stack.count;
+		const max = itemStackMax(stack.id);
+		if (!item(stack.id)?.maxDur) {
+			for (let i = a; i < b && count > 0; i++) {
+				const s = player.inv.get(i);
+				if (s && s.id === stack.id && s.count < max) {
+					const n = Math.min(max - s.count, count);
+					s.count += n; count -= n;
+				}
+			}
+		}
+		for (let i = a; i < b && count > 0; i++) {
+			if (!player.inv.get(i)) {
+				player.inv.set(i, { id: stack.id, count, dur: stack.dur });
+				count = 0;
+			}
+		}
+		return count;
+	},
+
+	updateCraftResult(player) {
+		this.craftResult = matchRecipe(this.craft.grid, this.craft.w);
+		this.refreshOpen();
+	},
+
+	returnCraftItems() {
+		if (!this.craft) return;
+		for (let i = 0; i < this.craft.grid.length; i++) {
+			const s = this.craft.grid[i];
+			if (s) {
+				const left = this.game.player.inv.addStack(s);
+				if (left > 0) this.game.dropStack({ id: s.id, count: left, dur: s.dur });
+				this.craft.grid[i] = null;
+			}
+		}
+		this.craftResult = null;
+	},
+
+	/* ================================================================ furnace */
+	buildFurnaceScreen(player, key) {
+		this.furnaceKey = key;
+		const ent = this.game.world.entities.get(key);
+		const panel = document.createElement('div');
+		panel.className = 'panel';
+		this.els.furnace.innerHTML = '';
+		this.els.furnace.appendChild(panel);
+		const title = document.createElement('div');
+		title.className = 'panelTitle';
+		title.textContent = ent && ent.variant === 'smoker' ? 'Smoker' : ent && ent.variant === 'blast' ? 'Blast Furnace' : 'Furnace';
+		panel.appendChild(title);
+		const wrap = document.createElement('div');
+		wrap.className = 'furnaceLayout';
+
+		const col = document.createElement('div');
+		col.className = 'furnaceCol';
+		col.appendChild(this.mkSlot(() => ent.input, (s) => { ent.input = s; }, {}));
+		const flame = document.createElement('div');
+		flame.className = 'flameBar';
+		flame.innerHTML = '<div class="flameFill"></div>';
+		col.appendChild(flame);
+		col.appendChild(this.mkSlot(() => ent.fuel, (s) => { ent.fuel = s; }, { filter: (s) => fuelOf(s.id) > 0 }));
+		wrap.appendChild(col);
+
+		const mid = document.createElement('div');
+		mid.className = 'furnaceMid';
+		const arrow = document.createElement('div');
+		arrow.className = 'progressArrow';
+		arrow.innerHTML = '<div class="progressFill"></div>';
+		mid.appendChild(arrow);
+		wrap.appendChild(mid);
+
+		wrap.appendChild(this.mkSlot(() => ent.output, (s) => { ent.output = s; }, { output: true }));
+
+		const main = document.createElement('div');
+		main.className = 'invGrid';
+		for (let i = 9; i < 36; i++) {
+			const idx = i;
+			main.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), {}));
+		}
+		wrap.appendChild(main);
+		const hb = document.createElement('div');
+		hb.className = 'invGrid hotrow';
+		for (let i = 0; i < 9; i++) {
+			const idx = i;
+			hb.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), {}));
+		}
+		wrap.appendChild(hb);
+		panel.appendChild(wrap);
+	},
+
+	updateFurnace() {
+		if (this.open !== 'furnace' || !this.furnaceKey) return;
+		const ent = this.game.world.entities.get(this.furnaceKey);
+		if (!ent) return;
+		const panel = this.els.furnace;
+		const flame = panel.querySelector('.flameFill');
+		if (flame) flame.style.height = (ent.burnMax > 0 ? Math.max(0, ent.burn / ent.burnMax) * 28 : 0) + 'px';
+		const fill = panel.querySelector('.progressFill');
+		if (fill) fill.style.width = Math.min(1, ent.cook / 10) * 60 + 'px';
+	},
+
+	/* ================================================================ chest */
+	buildChestScreen(player, key) {
+		this.chestKey = key;
+		const ent = this.game.world.entities.get(key);
+		const panel = document.createElement('div');
+		panel.className = 'panel';
+		this.els.chest.innerHTML = '';
+		this.els.chest.appendChild(panel);
+		const isDouble = ent && ent.pair && this.game.world.entities.has(ent.pair);
+		const other = isDouble ? this.game.world.entities.get(ent.pair) : null;
+		const n = isDouble ? 54 : 27;
+		const title = document.createElement('div');
+		title.className = 'panelTitle';
+		title.textContent = isDouble ? 'Large Chest' : 'Chest';
+		panel.appendChild(title);
+		const wrap = document.createElement('div');
+		wrap.className = 'invLayout';
+		const chestGrid = document.createElement('div');
+		chestGrid.className = 'invGrid chestGrid';
+		for (let i = 0; i < n; i++) {
+			const idx = i;
+			const inv = i < 27 ? ent : other;
+			const localIdx = i % 27;
+			chestGrid.appendChild(this.mkSlot(
+				() => (i < 27 ? ent : other).items[localIdx],
+				(s) => { (i < 27 ? ent : other).items[localIdx] = s; },
+				{
+					quickMove: (stack, clear) => {
+						const left = this.game.player.inv.addStack(stack);
+						if (left === 0) clear();
+					},
+				}
+			));
+		}
+		wrap.appendChild(chestGrid);
+		const main = document.createElement('div');
+		main.className = 'invGrid';
+		for (let i = 9; i < 36; i++) {
+			const idx = i;
+			main.appendChild(this.mkSlot(
+				() => player.inv.get(idx),
+				(s) => player.inv.set(idx, s),
+				{
+					quickMove: (stack, clear) => {
+						// move into the chest
+						let count = stack.count;
+						const max = itemStackMax(stack.id);
+						if (!item(stack.id)?.maxDur) {
+							for (let k = 0; k < n && count > 0; k++) {
+								const inv2 = k < 27 ? ent : other;
+								const s = inv2.items[k % 27];
+								if (s && s.id === stack.id && s.count < max) {
+									const nn = Math.min(max - s.count, count);
+									s.count += nn; count -= nn;
+								}
+							}
+						}
+						for (let k = 0; k < n && count > 0; k++) {
+							const inv2 = k < 27 ? ent : other;
+							if (!inv2.items[k % 27]) {
+								inv2.items[k % 27] = { id: stack.id, count, dur: stack.dur };
+								count = 0;
+							}
+						}
+						if (count === 0) clear();
+					},
+				}
+			));
+		}
+		wrap.appendChild(main);
+		const hb = document.createElement('div');
+		hb.className = 'invGrid hotrow';
+		for (let i = 0; i < 9; i++) {
+			const idx = i;
+			hb.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), {}));
+		}
+		wrap.appendChild(hb);
+		panel.appendChild(wrap);
+	},
+
+	/* ================================================================ creative */
+	buildCreativeScreen(player) {
+		const panel = document.createElement('div');
+		panel.className = 'panel';
+		this.els.creative.innerHTML = '';
+		this.els.creative.appendChild(panel);
+		const title = document.createElement('div');
+		title.className = 'panelTitle';
+		title.textContent = 'Creative Inventory';
+		panel.appendChild(title);
+		const search = document.createElement('input');
+		search.type = 'text';
+		search.placeholder = 'Search items...';
+		search.className = 'searchBox';
+		search.value = this._creativeSearch || '';
+		search.oninput = () => { this._creativeSearch = search.value; this.fillCreativeGrid(player); };
+		panel.appendChild(search);
+		const grid = document.createElement('div');
+		grid.className = 'creativeGrid';
+		grid.id = 'creativeGrid';
+		panel.appendChild(grid);
+		const hb = document.createElement('div');
+		hb.className = 'invGrid hotrow';
+		for (let i = 0; i < 9; i++) {
+			const idx = i;
+			hb.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), {}));
+		}
+		panel.appendChild(hb);
+		this.fillCreativeGrid(player);
+	},
+
+	fillCreativeGrid(player) {
+		const grid = document.getElementById('creativeGrid');
+		if (!grid) return;
+		grid.innerHTML = '';
+		const q = (this._creativeSearch || '').toLowerCase();
+		const cats = ['blocks', 'tools', 'combat', 'food', 'materials', 'misc'];
+		for (const def of I.list) {
+			if (q && !def.label.toLowerCase().includes(q) && !def.name.includes(q)) continue;
+			const el = document.createElement('div');
+			el.className = 'slot creativeSlot';
+			const img = document.createElement('img');
+			img.draggable = false;
+			img.src = itemIconURL(def.name) || '';
+			const cnt = document.createElement('span');
+			cnt.className = 'count';
+			el.append(img, cnt);
+			el.addEventListener('mousedown', (e) => {
+				e.preventDefault();
+				const max = itemStackMax(def.name);
+				if (e.shiftKey) {
+					player.inv.add(def.name, max === 1 ? 1 : max);
+				} else if (e.button === 0) {
+					if (this.cursor && this.cursor.id === def.name) {
+						this.cursor.count = Math.min(max, this.cursor.count + (max === 1 ? 0 : 1));
+					} else this.cursor = { id: def.name, count: max === 1 ? 1 : max, dur: def.maxDur || 0 };
+				} else if (e.button === 2) {
+					this.cursor = { id: def.name, count: 1, dur: def.maxDur || 0 };
+				}
+				this.renderCursor();
+				this.game.audioNudge();
+			});
+			el.addEventListener('mouseenter', () => this.showTooltip({ id: def.name, count: 1, dur: def.maxDur || 0 }));
+			el.addEventListener('mouseleave', () => this.showTooltip(null));
+			grid.appendChild(el);
+		}
+	},
+
+	/* ================================================================ sign */
+	openSign(key, text) {
+		this._signKey = key;
+		this.show('sign');
+		const ta = document.getElementById('signText');
+		ta.value = text || '';
+		const btn = document.getElementById('signSave');
+		btn.onclick = () => {
+			const ent = this.game.world.entities.get(this._signKey);
+			if (ent) { ent.text = ta.value.slice(0, 120); this.game.world.saveDirty = true; this.game.refreshSigns(); }
+			this.close();
+		};
+		const cancel = document.getElementById('signCancel');
+		cancel.onclick = () => this.close();
+	},
+
+	/* ================================================================ refresh */
+	refreshOpen() {
+		if (!this.open) return;
+		const containers = [this.els.inv, this.els.table, this.els.furnace, this.els.chest, this.els.creative];
+		for (const c of containers) {
+			if (c.classList.contains('hidden')) continue;
+			c.querySelectorAll('.slot').forEach((el) => { if (el._refresh) el._refresh(); });
+		}
+	},
+
+	debugText(txt) { this.els.debug.innerHTML = txt; },
+	setDebugVisible(v) { this.els.debug.style.display = v ? 'block' : 'none'; },
+	flashDamage() {
+		this.els.vignette.style.opacity = '0.55';
+		setTimeout(() => { this.els.vignette.style.opacity = '0'; }, 180);
+	},
+	setUnderwater(v) { this.els.waterOverlay.style.opacity = v ? '0.35' : '0'; },
+	showLoading(v, text) {
+		this.els.loading.classList.toggle('hidden', !v);
+		if (text) this.els.loadText.textContent = text;
+	},
+	setLoadProgress(f) { this.els.loadBar.style.width = Math.round(f * 100) + '%'; },
+	sleepFade(cb) {
+		this.els.sleepFade.style.opacity = '1';
+		setTimeout(() => { cb(); setTimeout(() => { this.els.sleepFade.style.opacity = '0'; }, 400); }, 700);
+	},
+};
+
+/* tiny helper */
+function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+/* HUD icons (drawn once) */
+const ICONS = {};
+function buildHudIcons() {
+	ICONS.heartFull = makeIcon((P) => {
+		for (let y = 3; y < 13; y++) for (let x = 2; x < 14; x++) {
+			const dx = x < 8 ? x - 4 : x - 11, dy = y - 8;
+			const d = Math.hypot(dx, dy);
+			if (d < 4.6) P.px(x, y, d > 3.4 ? [60, 10, 10] : [220, 40, 40]);
+		}
+		P.px(5, 5, [255, 120, 120]); P.px(6, 5, [255, 120, 120]);
+	}, 1).toDataURL();
+	ICONS.heartHalf = makeIcon((P) => {
+		for (let y = 3; y < 13; y++) for (let x = 2; x < 14; x++) {
+			const dx = x < 8 ? x - 4 : x - 11, dy = y - 8;
+			const d = Math.hypot(dx, dy);
+			if (d < 4.6) P.px(x, y, x < 8 ? (d > 3.4 ? [60, 10, 10] : [220, 40, 40]) : [30, 30, 30]);
+		}
+		P.px(5, 5, [255, 120, 120]);
+	}, 2).toDataURL();
+	ICONS.heartEmpty = makeIcon((P) => {
+		for (let y = 3; y < 13; y++) for (let x = 2; x < 14; x++) {
+			const dx = x < 8 ? x - 4 : x - 11, dy = y - 8;
+			const d = Math.hypot(dx, dy);
+			if (d < 4.6) P.px(x, y, [35, 30, 30]);
+		}
+	}, 3).toDataURL();
+	ICONS.foodFull = makeIcon((P) => {
+		P.rect(5, 3, 6, 6, [190, 120, 60]);
+		P.rect(4, 4, 8, 4, [170, 100, 50]);
+		P.rect(6, 9, 4, 5, [230, 220, 200]);
+		P.px(6, 4, [220, 150, 90]);
+	}, 4).toDataURL();
+	ICONS.foodHalf = makeIcon((P) => {
+		P.rect(5, 3, 6, 6, [110, 75, 45]);
+		P.rect(6, 9, 4, 5, [160, 150, 130]);
+	}, 5).toDataURL();
+	ICONS.foodEmpty = makeIcon((P) => {
+		P.rect(5, 3, 6, 6, [70, 55, 40]);
+		P.rect(6, 9, 4, 5, [90, 85, 75]);
+	}, 6).toDataURL();
+	ICONS.armor = makeIcon((P) => {
+		P.rect(4, 5, 8, 6, [200, 200, 210]);
+		P.rect(5, 3, 6, 2, [200, 200, 210]);
+		P.rect(4, 9, 2, 2, [170, 170, 180]); P.rect(10, 9, 2, 2, [170, 170, 180]);
+		P.px(5, 4, [240, 240, 245]);
+	}, 7).toDataURL();
+	ICONS.bubble = makeIcon((P) => {
+		for (let y = 3; y < 13; y++) for (let x = 3; x < 13; x++) if (Math.hypot(x - 8, y - 8) < 4.6) P.px(x, y, [200, 230, 255]);
+		P.px(6, 6, [255, 255, 255]);
+	}, 8).toDataURL();
+	ICONS.bubbleEmpty = ICONS.bubble;
+}

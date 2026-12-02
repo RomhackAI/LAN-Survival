@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Headless-Firefox smoke test for WebSurvival.
+
+Serves the game directory, loads the page, starts a world programmatically,
+and reports console errors + a screenshot + basic world stats.
+
+Usage: python3 tools/smoke_test.py [--time=20] [--shot=/tmp/shot.png] [--mode=survival]
+"""
+import http.server
+import os
+import socketserver
+import sys
+import threading
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PORT = 8912
+
+try:
+    from selenium import webdriver
+    from selenium.webdriver.firefox.options import Options
+except ImportError:
+    print("FAIL: selenium not installed (pip install selenium)")
+    sys.exit(2)
+
+
+def serve():
+    os.chdir(ROOT)
+    handler = http.server.SimpleHTTPRequestHandler
+    handler.log_message = lambda *a: None
+    socketserver.TCPServer.allow_reuse_address = True
+    with socketserver.TCPServer(("127.0.0.1", PORT), handler) as httpd:
+        httpd.serve_forever()
+
+
+def make_driver():
+    opts = Options()
+    opts.add_argument("-headless")
+    opts.add_argument("--width=1280")
+    opts.add_argument("--height=720")
+    opts.set_preference("webgl.force-enabled", True)
+    opts.set_preference("layers.acceleration.force-enabled", True)
+    opts.set_preference("media.volume_scale", "0.0")
+    import shutil
+    if not shutil.which("firefox") or open("/usr/bin/firefox", "rb").read(9).startswith(b"#!/bin/s"):
+        opts.binary_location = "/snap/firefox/current/usr/lib/firefox/firefox"
+    return webdriver.Firefox(options=opts)
+
+
+def main():
+    args = dict(a.split("=", 1) for a in sys.argv[1:] if a.startswith("--"))
+    total_time = float(args.get("time", 18))
+    shot = args.get("shot", "/tmp/websurvival_smoke.png")
+    mode = args.get("mode", "survival")
+
+    threading.Thread(target=serve, daemon=True).start()
+    time.sleep(0.4)
+
+    driver = make_driver()
+    errors = []
+    try:
+        run_checks(driver, errors, total_time, shot, mode)
+    finally:
+        js_errors = []
+        try:
+            js_errors = driver.execute_script("return window.__errors || [];")
+        except Exception:
+            pass
+        for e in js_errors:
+            print("[JS-ERROR]", e)
+            errors.append(e)
+        try:
+            driver.save_screenshot(shot)
+            print(f"screenshot: {shot}")
+        except Exception:
+            pass
+        driver.quit()
+
+    print()
+    if errors:
+        print(f"RESULT: FAIL ({len(errors)} errors)")
+        sys.exit(1)
+    print("RESULT: PASS")
+    sys.exit(0)
+
+
+def run_checks(driver, errors, total_time, shot, mode):
+    driver.get(f"http://127.0.0.1:{PORT}/")
+    time.sleep(2.0)
+
+    def check(expr, desc):
+        try:
+            val = driver.execute_script(f"return ({expr});")
+            print(f"[{'ok' if val else 'FAIL'}] {desc} -> {val}")
+            return val
+        except Exception as e:
+            print(f"[ERR] {desc}: {e}")
+            errors.append(f"{desc}: {e}")
+            return None
+
+    check("typeof THREE === 'object' || typeof THREE === 'function'", "three.js loaded")
+    check("typeof World === 'function'", "world.js loaded")
+    check("typeof game === 'object'", "game booted")
+    check("document.getElementById('titleScreen') && !document.getElementById('titleScreen').classList.contains('hidden')", "title screen visible")
+    check("Object.keys(B.map).length > 60", f"blocks registered ({len([])})")
+    check("I.list.length > 100", "items registered")
+    check("RECIPES.length > 60", "recipes registered")
+
+    # start a world programmatically
+    print(f"starting world (mode={mode}) ...")
+    driver.execute_script(f"game.startWorld({{name: 'SmokeTest', seed: 4242, mode: '{mode}'}})")
+
+    # wait for loading to finish
+    deadline = time.time() + total_time
+    state = None
+    while time.time() < deadline:
+        state = driver.execute_script("return game ? game.state : 'nogame'")
+        if state == "playing":
+            break
+        time.sleep(0.5)
+    print(f"state after loading: {state}")
+
+    check("game.state === 'playing'", "world entered playing state")
+    time.sleep(3.0)   # let it render & tick
+
+    check("game.world.chunks.size > 20", "chunks generated")
+    check("(function(){let n=0; for (const [,c] of game.world.chunks) if (c.meshed) n++; return n > 15;})()", "chunks meshed")
+    check("game.player.hp === 20", "player alive")
+    check("game.world.getSky(Math.floor(game.player.pos.x), Math.floor(game.player.pos.y)+1, Math.floor(game.player.pos.z)) > 0", "skylight at spawn")
+    check("game.mobs.mobs.length >= 2", "animals spawned")
+    check("game.drops.drops !== undefined", "drops manager ready")
+
+    # simulate movement + a screen
+    driver.execute_script("""
+        game.keys.KeyW = true;
+        setTimeout(() => game.keys.KeyW = false, 1500);
+    """)
+    time.sleep(2.0)
+    pos = check("JSON.stringify({x: game.player.pos.x.toFixed(1), y: game.player.pos.y.toFixed(1), z: game.player.pos.z.toFixed(1)})", "player position after walking")
+    print("    pos:", pos)
+
+    # open inventory, place a block via API, toggle camera
+    driver.execute_script("UI.buildInventoryScreen(game.player, false); UI.show('inv');")
+    time.sleep(0.5)
+    check("!document.getElementById('invScreen').classList.contains('hidden')", "inventory screen opens")
+    check("document.querySelectorAll('#invScreen .slot').length >= 45", "inventory slots rendered")
+    driver.execute_script("UI.close();")
+    time.sleep(0.3)
+
+    # place a block directly through the world API (exercises setBlock + light + remesh)
+    driver.execute_script("""
+        const p = game.player.pos;
+        const x = Math.floor(p.x) + 2, z = Math.floor(p.z);
+        const y = game.findGround(x, z, Math.floor(p.y) + 8);
+        game.world.setBlock(x, y, z, blkId('torch'));
+        window.__torchPos = [x, y, z];
+        game.world.setBlock(x, y - 3, z, blkId('planks'));
+    """)
+    time.sleep(1.0)
+    check("game.world.getBlockLight(...window.__torchPos) >= 14", "torch emits light")
+
+    # give items & craft via API (exercises inventory + recipes)
+    driver.execute_script("game.player.inv.add('log_oak', 8); UI.buildInventoryScreen(game.player, false); UI.craft.grid[0] = {id:'log_oak', count:8, dur:0}; UI.updateCraftResult(game.player);")
+    time.sleep(0.3)
+    check("UI.craftResult && UI.craftResult.out === 'planks'", "crafting match works")
+    driver.execute_script("UI.close();")
+
+
+if __name__ == "__main__":
+    main()

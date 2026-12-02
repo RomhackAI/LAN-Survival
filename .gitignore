@@ -1,20 +1,9 @@
-# Godot
-.godot/
-*.tmp
-export_presets.cfg.bak
-
 # Python
 __pycache__/
 *.pyc
 
-# Generated inspection images
-tools/contact_sheet.png
-tools/preview_map.png
-tools/icons_sheet.png
-
-# Exported builds
-build/
-dist/
+# Build outputs
+websurvival.html
 
 # Cloudflare / wrangler
 node_modules/

@@ -5,11 +5,11 @@
   "main": "worker.js",
   "compatibility_date": "2026-10-01",
   "assets": {
-    "directory": "./public",          // tools/publish_website.sh regenerates this from build/web
-    "binding": "ASSETS",
-    "run_worker_first": ["/index.wasm"]   // only the gzipped engine goes through worker.js
+    "directory": "./public",          // tools/publish_website.sh copies the game here
+    "binding": "ASSETS"
   },
   // Public server browser: one Durable Object instance holds the list of public games.
+  // (Reserved for the multiplayer phase.)
   "durable_objects": {
     "bindings": [{ "name": "LOBBY", "class_name": "LobbyRegistry" }]
   },
