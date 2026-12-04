@@ -575,7 +575,7 @@ const UI = {
 				quickAll: () => {
 					let guard = 0;
 					while (this.craftResult && guard++ < 64) {
-						const left = player.inv.add(this.craftResult.out, this.craftResult.count);
+						const left = player.inv.add(this.craftResult.id, this.craftResult.count);
 						if (left > 0) break;
 						consumeGrid(this.craft.grid, w);
 						this.updateCraftResult(player);
@@ -645,7 +645,10 @@ const UI = {
 	},
 
 	updateCraftResult(player) {
-		this.craftResult = matchRecipe(this.craft.grid, this.craft.w);
+		// matchRecipe returns {out, count}; the slot/cursor system needs a real
+		// stack shape {id, count, dur} or the result renders blank & unusable
+		const r = matchRecipe(this.craft.grid, this.craft.w);
+		this.craftResult = r ? { id: r.out, count: r.count, dur: item(r.out)?.maxDur || 0 } : null;
 		this.refreshOpen();
 	},
 

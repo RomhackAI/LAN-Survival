@@ -162,8 +162,25 @@ def run_checks(driver, errors, total_time, shot, mode):
     # give items & craft via API (exercises inventory + recipes)
     driver.execute_script("game.player.inv.add('log_oak', 8); UI.buildInventoryScreen(game.player, false); UI.craft.grid[0] = {id:'log_oak', count:8, dur:0}; UI.updateCraftResult(game.player);")
     time.sleep(0.3)
-    check("UI.craftResult && UI.craftResult.out === 'planks'", "crafting match works")
+    check("UI.craftResult && UI.craftResult.id === 'planks' && UI.craftResult.count === 4", "crafting match works")
     driver.execute_script("UI.close();")
+
+    # crafting regressions: no phantom substring matches, planks->table works
+    driver.execute_script("""
+        game.player.inv.clear();
+        UI.buildInventoryScreen(game.player, false);
+        // a single coal must NOT match the coal_block->coal recipe (substring bug)
+        UI.craft.grid[0] = {id:'coal', count:4, dur:0};
+        UI.updateCraftResult(game.player);
+        window.__coalPhantom = UI.craftResult;
+        // 4 planks in a 2x2 make a crafting table
+        UI.craft.grid = [{id:'planks',count:1,dur:0},{id:'planks',count:1,dur:0},{id:'planks',count:1,dur:0},{id:'planks',count:1,dur:0}];
+        UI.updateCraftResult(game.player);
+        window.__tableCraft = UI.craftResult;
+        UI.close();
+    """)
+    check("window.__coalPhantom === null", "single coal matches no recipe (no substring bug)")
+    check("window.__tableCraft && window.__tableCraft.id === 'crafting_table'", "4 planks -> crafting table")
 
     # no floating decorations (trees/grass must sit on real ground, not carved-away caves)
     check("""

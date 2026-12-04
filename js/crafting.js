@@ -79,8 +79,12 @@ const G = {
 
 /* ------------------------------------------------------------------ recipes */
 const RECIPES = [];
-const R = (out, count, shape) => RECIPES.push({ out, count: count || 1, shape });
-const RS = (out, count, items) => RECIPES.push({ out, count: count || 1, shapeless: items });
+/** Ingredients may be a string or a group array; normalize to arrays so
+    matching uses exact membership (a bare string would fall back to
+    String.includes → substring matches, e.g. one 'coal' matching 'coal_block'). */
+const normIng = (i) => (Array.isArray(i) ? i : [i]);
+const R = (out, count, shape) => RECIPES.push({ out, count: count || 1, shape: shape.map((row) => row.map((cell) => (cell === null ? null : normIng(cell)))) });
+const RS = (out, count, items) => RECIPES.push({ out, count: count || 1, shapeless: items.map(normIng) });
 
 // basics
 RS('planks', 4, [G.LOGS]);
@@ -211,10 +215,12 @@ function matchRecipe(grid, w) {
 	const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
 	const items = [];
 	for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) items.push(grid[y * w + x]);
+	// shapeless recipes & the dye case only care about the actual items
+	const nonNull = items.filter(Boolean);
 
 	// wool dyeing special case
-	if (items.length === 2) {
-		const a = items[0], b = items[1];
+	if (nonNull.length === 2) {
+		const a = nonNull[0], b = nonNull[1];
 		for (const [s1, s2] of [[a, b], [b, a]]) {
 			if (s1 && s2 && ALL_WOOL.includes(s1.id) && ALL_DYE.includes(s2.id)) {
 				const color = s2.id.slice(4);
@@ -227,8 +233,8 @@ function matchRecipe(grid, w) {
 
 	for (const rec of RECIPES) {
 		if (rec.shapeless) {
-			if (items.length !== rec.shapeless.length) continue;
-			const pool = items.map((s) => s.id);
+			if (nonNull.length !== rec.shapeless.length) continue;
+			const pool = nonNull.map((s) => s.id);
 			let ok = true;
 			for (const ing of rec.shapeless) {
 				const idx = pool.findIndex((id) => ing.includes(id));
