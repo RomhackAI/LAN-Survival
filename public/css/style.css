@@ -67,6 +67,10 @@ img { image-rendering: pixelated; }
 	background: rgba(8, 10, 12, 0.6); padding: 6px 10px; border-radius: 4px; display: none;
 	text-shadow: 1px 1px 0 #000;
 }
+#dayHud {
+	position: absolute; top: 10px; right: 14px; font-size: 15px; color: #fff;
+	text-shadow: 1px 1px 0 #000, 0 0 6px rgba(0,0,0,0.6); letter-spacing: 1px;
+}
 #vignette {
 	position: absolute; inset: 0; opacity: 0; transition: opacity 0.12s;
 	background: radial-gradient(ellipse at center, transparent 55%, rgba(200, 0, 0, 0.65) 100%);

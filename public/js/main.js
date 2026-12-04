@@ -4,8 +4,8 @@
 class Game {
 	constructor() {
 		this.canvas = document.getElementById('game');
-		this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: false });
-		this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+		this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true });
+		this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 		this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
 		this.scene = new THREE.Scene();
 		this.scene.background = new THREE.Color(0.53, 0.72, 0.94);
@@ -184,9 +184,9 @@ class Game {
 
 	/* ================================================================ world */
 	buildWorldHelpers() {
-		// selection wireframe
+		// selection wireframe (white reads well in dark caves)
 		const geo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.002, 1.002, 1.002));
-		this.selBox = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0x101010, transparent: true, opacity: 0.85 }));
+		this.selBox = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xf2f2f2, transparent: true, opacity: 0.9 }));
 		this.selBox.visible = false;
 		this.scene.add(this.selBox);
 		// crack overlay
@@ -1117,10 +1117,31 @@ class Game {
 		this.input.sneak = !!this.keys.ShiftLeft || !!this.keys.ShiftRight;
 		this.input.sprint = !!this.keys.ControlLeft || !!this.keys.ControlRight;
 
-		if (!UI.open && !p.dead) {
-			p.update(dt, this.input);
-		} else if (p.dead) {
-			this.onPlayerDied();
+		// advance the day/night clock (the sun actually moves now)
+		const prevTime = w.time;
+		w.time = (w.time + dt / DAY_LENGTH) % 1;
+		if (w.time < prevTime) {
+			w.day = (w.day || 1) + 1;
+			UI.toast(`Day ${w.day}`);
+		}
+
+		// physics runs only when the chunks under the player exist -
+		// otherwise you'd fall through ungenerated terrain
+		if (w.readyAround(p.pos.x, p.pos.z)) {
+			if (!UI.open && !p.dead) {
+				p.update(dt, this.input);
+			} else if (p.dead) {
+				this.onPlayerDied();
+			}
+		} else {
+			p.body.vel.x = 0; p.body.vel.y = Math.max(0, p.body.vel.y); p.body.vel.z = 0;
+		}
+		// absolute safety: never let the player sink below the world
+		if (p.pos.y < -10) {
+			p.pos.y = 60;
+			p.body.vel.y = 0;
+			const gy = this.findGround(Math.floor(p.pos.x), Math.floor(p.pos.z), 70);
+			p.pos.y = gy + 0.01;
 		}
 		this.input.spaceTapped = false;
 
@@ -1170,6 +1191,16 @@ class Game {
 		this.scene.fog.near = u.uFogNear.value;
 		this.scene.fog.far = u.uFogFar.value;
 
+		// held torch / lantern lights the area around you (shader point light)
+		const heldNow = p.heldStack();
+		if (heldNow && (heldNow.id === 'torch' || heldNow.id === 'lantern')) {
+			const e = p.eye();
+			u.uLightPos.value.set(e.x, e.y + 0.1, e.z);
+			u.uLightLevel.value = heldNow.id === 'torch' ? 0.85 : 1.0;
+		} else {
+			u.uLightLevel.value = 0;
+		}
+
 		// damage feedback
 		if (p.hp < this.lastHp) { UI.flashDamage(); this.shakeT = 0.3; }
 		this.lastHp = p.hp;
@@ -1184,6 +1215,9 @@ class Game {
 			this._lastStatsChanged = false;
 		}
 		UI.tick(dt);
+		// day & clock HUD
+		const dayText = `Day ${w.day || 1} · ${this.daynight.clockText()}`;
+		if (dayText !== this._dayText) { this._dayText = dayText; UI.setDayHud(dayText); }
 		if (this.debugOn) this.updateDebug();
 
 		// signs + furnace UI refresh
@@ -1244,7 +1278,7 @@ class Game {
 		UI.debugText(
 			`WebSurvival | ${this.fps} fps<br>` +
 			`XYZ ${p.pos.x.toFixed(1)} / ${p.pos.y.toFixed(1)} / ${p.pos.z.toFixed(1)}<br>` +
-			`chunk ${bx >> 4}, ${bz >> 4} | biome ${biome}<br>` +
+			`chunk ${bx >> 4}, ${bz >> 4} | biome ${biome} | day ${w.day || 1}<br>` +
 			`light sky ${sky} block ${bl} | time ${this.daynight ? this.daynight.clockText() : '-'}${this.daynight && this.daynight.isNight() ? ' (night)' : ''}<br>` +
 			`chunks ${meshed} | mobs ${this.mobs ? this.mobs.mobs.length : 0} | drops ${this.drops ? this.drops.drops.length : 0}<br>` +
 			`mode ${this.player ? this.player.gameMode : '-'} | camera ${this.cameraMode === 0 ? 'first person' : "bird's eye"}`

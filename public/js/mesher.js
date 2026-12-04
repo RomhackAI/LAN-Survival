@@ -17,6 +17,8 @@ const Mesher = {
 				uFogColor: { value: new THREE.Color(0.53, 0.71, 0.92) },
 				uFogNear: { value: 40 },
 				uFogFar: { value: 90 },
+				uLightPos: { value: new THREE.Vector3(0, -999, 0) },
+				uLightLevel: { value: 0 },
 			};
 			this._uniforms.uAtlas.value = atlasTexture;
 		}
@@ -30,6 +32,7 @@ const Mesher = {
 				attribute vec3 alight;
 				varying vec3 vLight;
 				varying vec2 vUv;
+				varying vec3 vWorldPos;
 				varying float vFogDepth;
 				uniform float uTime;
 				void main() {
@@ -37,6 +40,7 @@ const Mesher = {
 					vLight = alight;
 					vec4 wp = modelMatrix * vec4(position, 1.0);
 					${d.includes('WATER') ? 'wp.y += sin(uTime * 1.7 + wp.x * 0.8 + wp.z * 0.6) * 0.04 - 0.03;' : ''}
+					vWorldPos = wp.xyz;
 					vec4 mv = viewMatrix * wp;
 					vFogDepth = -mv.z;
 					gl_Position = projectionMatrix * mv;
@@ -48,15 +52,24 @@ const Mesher = {
 				uniform vec3 uFogColor;
 				uniform float uFogNear;
 				uniform float uFogFar;
+				uniform vec3 uLightPos;
+				uniform float uLightLevel;
 				varying vec3 vLight;
 				varying vec2 vUv;
+				varying vec3 vWorldPos;
 				varying float vFogDepth;
 				void main() {
 					vec4 tex = texture2D(uAtlas, vUv);
 					${d.includes('CUTOUT') ? 'if (tex.a < 0.5) discard;' : ''}
 					float sky = vLight.r * uDay;
 					float block = vLight.g;
-					float l = clamp(max(sky, block), 0.045, 1.0);
+					// dynamic held light (torch / lantern): free "point light" in the shader
+					if (uLightLevel > 0.0) {
+						float d = distance(vWorldPos, uLightPos);
+						float atten = uLightLevel * clamp(1.0 - d / 9.0, 0.0, 1.0);
+						block = max(block, atten);
+					}
+					float l = clamp(max(sky, block), 0.05, 1.0);
 					vec3 col = tex.rgb * vLight.b * l;
 					col *= mix(vec3(1.0), vec3(1.13, 1.02, 0.86), clamp(block - sky * 0.7, 0.0, 1.0));
 					float fogF = smoothstep(uFogNear, uFogFar, vFogDepth);

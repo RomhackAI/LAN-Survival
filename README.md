@@ -53,7 +53,9 @@ Then: *Create New World* → punch trees → craft tools → dig down → don't 
 desert, snowy taiga, mountains, oceans & beaches; winding cave systems + pockets; coal,
 copper, iron, gold, lapis, redstone, emerald and diamond ores by depth; bedrock; lakes,
 rivers, sugar cane, pumpkins, melons, flowers, tall grass, cactus, clay; oak & pine trees;
-underground **dungeons** with loot chests and zombie spawners.
+underground **dungeons** with loot chests and zombie spawners. Chunks stream seamlessly
+as you explore (unmeshable chunks are re-queued, never dropped) and physics pauses
+rather than letting you fall through terrain that hasn't generated yet.
 
 **Blocks** — ~65 types: grass/dirt/stone/cobble/sand/gravel/sandstone/clay/terracotta, logs,
 leaves, planks, bookshelves, glass & panes, bricks, stone bricks, mossy & cracked variants,
@@ -90,16 +92,20 @@ the night (if no monsters are near).
 
 **World interaction** — crops grow on farmland in light, saplings become trees, grass
 spreads, leaves decay away from logs, sugar cane & cactus grow, water flows from buckets
-and broken dams, TNT chains explode. **Day/night** cycle (20 min) with sun, moon, stars,
-drifting clouds, dawn/dusk skies — and monsters when it's dark.
+and broken dams, sand & gravel visibly fall, TNT chains explode. **Day/night** cycle
+(20 min, the sun actually travels) with a gradient sky dome, dawn/dusk glow around the
+sun, sun & moon halos, twinkling stars, drifting clouds — and monsters when it's dark.
+Holding a torch or lantern lights the world around you (a shader point light), so
+caving works without placing torches everywhere. A Day-N clock sits in the HUD corner.
 
 **Modes & persistence** — survival and creative (fly, instant break, searchable item
 palette). Worlds **save to IndexedDB** automatically (block edits, block entities,
 inventory, time, spawn) — multiple named worlds on the title screen.
 
 **Tech** — vanilla JS + Three.js (vendored), custom chunk mesher with per-vertex AO,
-BFS light engine, DDA raycasting, swept-AABB voxel physics, procedural 16×16 pixel-art
-texture atlas, procedural WebAudio sound effects. ~60 FPS at 5-chunk render distance.
+BFS light engine + a dynamic held-light in the terrain shader, gradient sky dome shader,
+DDA raycasting, swept-AABB voxel physics, MSAA antialiasing, procedural 16×16 pixel-art
+texture atlas, procedural WebAudio sound effects. ~60 FPS at 6-chunk render distance.
 
 ## Project layout
 

@@ -41,6 +41,10 @@ def make_driver():
     opts.set_preference("webgl.force-enabled", True)
     opts.set_preference("layers.acceleration.force-enabled", True)
     opts.set_preference("media.volume_scale", "0.0")
+    # deterministic tests: never serve stale files from cache
+    opts.set_preference("browser.cache.disk.enable", False)
+    opts.set_preference("browser.cache.memory.enable", False)
+    opts.set_preference("browser.cache.offline.enable", False)
     import shutil
     if not shutil.which("firefox") or open("/usr/bin/firefox", "rb").read(9).startswith(b"#!/bin/s"):
         opts.binary_location = "/snap/firefox/current/usr/lib/firefox/firefox"

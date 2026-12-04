@@ -109,6 +109,7 @@ class World {
 		scene.add(this.group);
 		this.rng = new RNG(this.seed ^ 0x5eed);
 		this.time = 0.3;                 // day fraction [0..1)
+		this.day = 1;                     // day counter (survived days)
 		this.renderDist = 6;
 		this.meshBudget = 2;
 		this.genBudget = 2;
@@ -454,6 +455,12 @@ class World {
 		if (ed) for (const [idx, id] of ed) c.blocks[idx] = id;
 		this.initChunkLight(c);
 		this.markDirty(c.cx * CHUNK, 0, c.cz * CHUNK, false, c);
+		// a new chunk can complete the neighborhood of already-generated chunks
+		// that were waiting for it - re-queue them so they finally mesh
+		for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+			const nk = ckey(c.cx + dx, c.cz + dz);
+			if (this.chunks.has(nk)) this.markDirty((c.cx + dx) * CHUNK, 0, (c.cz + dz) * CHUNK);
+		}
 		return c;
 	}
 
@@ -590,7 +597,12 @@ class World {
 		// gravity blocks
 		if (def.gravity && (below === 0 || (B.list[below] || {}).replaceable)) {
 			this.setBlock(x, y, z, 0, { save: true });
-			this.falling.push({ id, x: x + 0.5, y, z: z + 0.5, vy: 0, mesh: null });
+			const mesh = Mesher.makeBlockMesh(id);
+			if (mesh) {
+				mesh.position.set(x + 0.5, y + 0.5, z + 0.5);
+				this.group.add(mesh);
+			}
+			this.falling.push({ id, x: x + 0.5, y, z: z + 0.5, vy: 0, mesh });
 			return;
 		}
 		// support rules
@@ -835,6 +847,7 @@ class World {
 			const f = this.falling[i];
 			f.vy -= 22 * dt;
 			f.y += f.vy * dt;
+			if (f.mesh) f.mesh.position.set(f.x, f.y + 0.5, f.z);
 			const bx = Math.floor(f.x), bz = Math.floor(f.z);
 			if (f.y < 0.5) {
 				this.setBlock(bx, 0, bz, f.id);
@@ -910,24 +923,27 @@ class World {
 				}
 			}
 		}
-		// mesh dirty chunks (nearest first), require generated neighbors
+		// mesh dirty chunks (nearest first), require generated neighbors.
+		// chunks whose neighbors don't exist yet are re-queued (never dropped),
+		// and a scan cap bounds the work per frame.
 		let mesh = loading ? 10 : this.meshBudget;
-		this.dirtyQueue.sort((a, b) => {
-			const pa = a.split(','), pb = b.split(',');
-			const da = Math.abs(Number(pa[0]) - pcx) + Math.abs(Number(pa[1]) - pcz);
-			const db = Math.abs(Number(pb[0]) - pcx) + Math.abs(Number(pb[1]) - pcz);
-			return da - db;
-		});
-		while (this.dirtyQueue.length > 0 && mesh > 0) {
+		let scanned = 0;
+		while (this.dirtyQueue.length > 0 && mesh > 0 && scanned < 48) {
 			const k = this.dirtyQueue.shift();
 			this.dirtySet.delete(k);
+			scanned++;
 			const c = this.chunks.get(k);
 			if (!c || !c.generated) continue;
 			const [cx, cz] = k.split(',').map(Number);
 			const n1 = this.chunks.get(ckey(cx + 1, cz)), n2 = this.chunks.get(ckey(cx - 1, cz));
 			const n3 = this.chunks.get(ckey(cx, cz + 1)), n4 = this.chunks.get(ckey(cx, cz - 1));
 			if (!(n1 && n2 && n3 && n4 && n1.generated && n2.generated && n3.generated && n4.generated)) {
-				continue;   // wait for neighbors
+				// neighbors still generating: push to the back and keep going
+				if (!this.dirtySet.has(k)) {
+					this.dirtySet.add(k);
+					this.dirtyQueue.push(k);
+				}
+				continue;
 			}
 			Mesher.buildChunk(this, c);
 			mesh--;

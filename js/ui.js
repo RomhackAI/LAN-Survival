@@ -22,6 +22,7 @@ const UI = {
 			hud: $('hud'), hotbar: $('hotbar'), hearts: $('hearts'), armorRow: $('armorRow'),
 			hunger: $('hunger'), airRow: $('airRow'), toast: $('toast'), itemName: $('itemName'),
 			debug: $('debug'), vignette: $('vignette'), waterOverlay: $('waterOverlay'),
+			dayHud: $('dayHud'),
 			title: $('titleScreen'), settings: $('settingsScreen'), pause: $('pauseScreen'),
 			death: $('deathScreen'), inv: $('invScreen'), table: $('tableScreen'),
 			furnace: $('furnaceScreen'), chest: $('chestScreen'), creative: $('creativeScreen'),
@@ -40,7 +41,7 @@ const UI = {
 
 	/* ================================================================ settings */
 	loadSettings() {
-		const def = { renderDist: 5, fov: 75, sens: 1.0, invertY: false, volume: 0.6, showFps: false };
+		const def = { renderDist: 6, fov: 75, sens: 1.0, invertY: false, volume: 0.6, showFps: false };
 		try { return Object.assign(def, JSON.parse(localStorage.getItem('wsSettings') || '{}')); }
 		catch (e) { return def; }
 	},
@@ -904,6 +905,7 @@ const UI = {
 
 	debugText(txt) { this.els.debug.innerHTML = txt; },
 	setDebugVisible(v) { this.els.debug.style.display = v ? 'block' : 'none'; },
+	setDayHud(text) { if (this.els.dayHud) this.els.dayHud.textContent = text; },
 	flashDamage() {
 		this.els.vignette.style.opacity = '0.55';
 		setTimeout(() => { this.els.vignette.style.opacity = '0'; }, 180);

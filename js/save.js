@@ -81,7 +81,7 @@ function serializeWorld(name, world, player, extra) {
 		entities.push([k, JSON.parse(JSON.stringify(v))]);
 	}
 	return {
-		name, seed: world.seed, mode: player.gameMode, time: world.time,
+		name, seed: world.seed, mode: player.gameMode, time: world.time, day: world.day || 1,
 		player: player.serialize(), edits, meta, entities,
 		playTime: (extra && extra.playTime) || 0,
 		version: 1,
@@ -99,5 +99,6 @@ function deserializeWorld(data, world, player) {
 	for (const [k, v] of (data.meta || [])) world.meta.set(k, v);
 	for (const [k, v] of (data.entities || [])) world.entities.set(k, v);
 	world.time = data.time ?? 0.3;
+	world.day = data.day || 1;
 	player.deserialize(data.player);
 }
