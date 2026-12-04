@@ -40,6 +40,12 @@ class Game {
 		buildCracks();
 		registerBlockItems();
 		buildHudIcons();
+		// crisp pixel art up close, mipmapped + anisotropic at distance (no shimmer)
+		atlasTexture.magFilter = THREE.NearestFilter;
+		atlasTexture.minFilter = THREE.NearestMipmapLinearFilter;
+		atlasTexture.generateMipmaps = true;
+		atlasTexture.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+		atlasTexture.needsUpdate = true;
 
 		UI.init(this);
 		this.applySettings();
@@ -1079,6 +1085,18 @@ class Game {
 		if (this.eatT > 0 && this.heldMesh) {
 			this.heldMesh.position.x = 0.42 - Math.abs(Math.sin(this.eatT * 20)) * 0.1;
 		}
+		// held item brightness follows the world light around you
+		if (this.heldMesh && this.heldMesh.material.color) {
+			const e = this.player.eye();
+			const bx = Math.floor(e.x), by = Math.max(0, Math.floor(e.y)), bz = Math.floor(e.z);
+			const u = Mesher.uniforms();
+			const sky = this.world.getSky(bx, by, bz) / 15 * u.uDay.value;
+			const bl = this.world.getBlockLight(bx, by, bz) / 15;
+			let b = Math.max(0.3, Math.max(sky, bl));
+			const held = this.player.heldStack();
+			if (held && (held.id === 'torch' || held.id === 'lantern')) b = 1.0;
+			this.heldMesh.material.color.setScalar(b);
+		}
 	}
 
 	/* ================================================================ loop */
@@ -1224,6 +1242,29 @@ class Game {
 		this._signTimer = (this._signTimer || 0) - dt;
 		if (this._signTimer <= 0) { this._signTimer = 1; this.refreshSigns(); }
 		UI.updateFurnace();
+
+		// ambient flame & smoke particles from torches, campfires, lit furnaces
+		this._emitTimer = (this._emitTimer || 0) - dt;
+		if (this._emitTimer <= 0) {
+			this._emitTimer = 0.22;
+			let spawned = 0;
+			for (const [, c] of w.chunks) {
+				if (!c.emitters || c.emitters.length === 0 || !c.meshed) continue;
+				const dx = c.cx * 16 + 8 - p.pos.x, dz = c.cz * 16 + 8 - p.pos.z;
+				if (dx * dx + dz * dz > 1000) continue;   // within ~32 blocks
+				for (const [ex, ey, ez, kind] of c.emitters) {
+					if (spawned > 14) break;
+					if (Math.random() < 0.3) {
+						if (kind === 'flame') {
+							this.effects.burst(ex + 0.5, ey + 0.78, ez + 0.5, [255, 170, 60], 1, 0.18, 1.1, { g: -1, life: 0.55 });
+						} else {
+							this.effects.burst(ex + 0.5, ey + 1.0, ez + 0.5, [80, 80, 85], 1, 0.25, 1.0, { g: -1.6, life: 1.8 });
+						}
+						spawned++;
+					}
+				}
+			}
+		}
 
 		// autosave
 		this.playTime += dt;

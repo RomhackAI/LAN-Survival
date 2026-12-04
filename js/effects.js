@@ -4,7 +4,7 @@
 class Effects {
 	constructor(scene) {
 		this.scene = scene;
-		this.capacity = 400;
+		this.capacity = 600;
 		this.geometry = new THREE.PlaneGeometry(0.14, 0.14);
 		this.material = new THREE.MeshBasicMaterial({ vertexColors: false, side: THREE.DoubleSide });
 		this.mesh = new THREE.InstancedMesh(this.geometry, this.material, this.capacity);
@@ -25,15 +25,17 @@ class Effects {
 		this.mesh.setMatrixAt(i, this._m);
 	}
 
-	/** Burst of colored particles (rgb: [r,g,b] 0..255). */
-	burst(x, y, z, rgb, n, spread, up) {
+	/** Burst of colored particles (rgb: [r,g,b] 0..255). opts: {g, life}. */
+	burst(x, y, z, rgb, n, spread, up, opts) {
+		opts = opts || {};
 		for (let i = 0; i < n; i++) {
 			if (this.parts.length >= this.capacity) break;
 			this.parts.push({
 				x: x + (Math.random() - 0.5) * 0.7, y: y + (Math.random() - 0.5) * 0.7, z: z + (Math.random() - 0.5) * 0.7,
 				vx: (Math.random() - 0.5) * (spread || 3), vy: (up || 2) * (0.5 + Math.random()), vz: (Math.random() - 0.5) * (spread || 3),
-				life: 0.5 + Math.random() * 0.6, age: 0,
-				r: (rgb[0] / 255) * (0.75 + Math.random() * 0.4), g: (rgb[1] / 255) * (0.75 + Math.random() * 0.4), b: (rgb[2] / 255) * (0.75 + Math.random() * 0.4),
+				life: (opts.life || 0.6) * (0.7 + Math.random() * 0.6), age: 0,
+				g: opts.g !== undefined ? opts.g : 16,
+				r: (rgb[0] / 255) * (0.75 + Math.random() * 0.4), g2: (rgb[1] / 255) * (0.75 + Math.random() * 0.4), b: (rgb[2] / 255) * (0.75 + Math.random() * 0.4),
 			});
 		}
 	}
@@ -64,7 +66,7 @@ class Effects {
 		}
 		for (let i = 0; i < this.parts.length; i++) {
 			const p = this.parts[i];
-			p.vy -= 16 * dt;
+			p.vy -= p.g * dt;
 			p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
 			const scale = Math.max(0.05, 1 - p.age / p.life) * 0.9;
 			this._q.setFromAxisAngle(new THREE.Vector3(0.2, 1, 0.1).normalize(), p.age * 4);

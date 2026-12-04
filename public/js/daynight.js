@@ -164,6 +164,9 @@ class DayNight {
 		const t = performance.now() / 1000;
 		this.clouds.material.map.offset.set(t * 0.0015, 0);
 		this.clouds.material.opacity = 0.5 + 0.28 * f;
+		// clouds pick up the light: dim at night, warm at dawn/dusk
+		const cb = 0.35 + 0.65 * f;
+		this.clouds.material.color.setRGB(Math.min(1, cb * (1 + duskAmt * 0.4)), cb * (1 - duskAmt * 0.05), cb * (1 - duskAmt * 0.4));
 
 		this.u.uTime.value = t;
 		// fog color matches the horizon

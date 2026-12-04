@@ -14,6 +14,12 @@ img { image-rendering: pixelated; }
 
 /* ============================ HUD ============================ */
 #hud { position: fixed; inset: 0; pointer-events: none; display: none; }
+#hud::after {
+	content: '';
+	position: absolute; inset: 0;
+	background: radial-gradient(ellipse at center, transparent 62%, rgba(0, 0, 0, 0.26) 100%);
+	pointer-events: none;
+}
 #crosshair {
 	position: absolute; left: 50%; top: 50%; width: 18px; height: 18px;
 	transform: translate(-50%, -50%);

@@ -31,6 +31,7 @@ const Mesher = {
 			vertexShader: `
 				attribute vec3 alight;
 				varying vec3 vLight;
+				varying vec3 vTint;
 				varying vec2 vUv;
 				varying vec3 vWorldPos;
 				varying float vFogDepth;
@@ -38,8 +39,14 @@ const Mesher = {
 				void main() {
 					vUv = uv;
 					vLight = alight;
+					vTint = color;
 					vec4 wp = modelMatrix * vec4(position, 1.0);
 					${d.includes('WATER') ? 'wp.y += sin(uTime * 1.7 + wp.x * 0.8 + wp.z * 0.6) * 0.04 - 0.03;' : ''}
+					${d.includes('SWAY') ? `
+					// gentle wind sway: strongest at the top of each plant block
+					float swayW = fract(wp.y);
+					wp.x += sin(uTime * 1.7 + wp.x * 1.1 + wp.z * 0.8) * 0.045 * swayW;
+					wp.z += cos(uTime * 1.4 + wp.x * 0.9 + wp.z * 1.2) * 0.038 * swayW;` : ''}
 					vWorldPos = wp.xyz;
 					vec4 mv = viewMatrix * wp;
 					vFogDepth = -mv.z;
@@ -55,6 +62,7 @@ const Mesher = {
 				uniform vec3 uLightPos;
 				uniform float uLightLevel;
 				varying vec3 vLight;
+				varying vec3 vTint;
 				varying vec2 vUv;
 				varying vec3 vWorldPos;
 				varying float vFogDepth;
@@ -70,8 +78,9 @@ const Mesher = {
 						block = max(block, atten);
 					}
 					float l = clamp(max(sky, block), 0.05, 1.0);
-					vec3 col = tex.rgb * vLight.b * l;
+					vec3 col = tex.rgb * vTint * vLight.b * l;
 					col *= mix(vec3(1.0), vec3(1.13, 1.02, 0.86), clamp(block - sky * 0.7, 0.0, 1.0));
+					${d.includes('WATER') ? 'col += vec3(0.09, 0.11, 0.13) * (0.5 + 0.5 * sin(uTime * 2.0 + vWorldPos.x * 2.2 + vWorldPos.z * 1.7));' : ''}
 					float fogF = smoothstep(uFogNear, uFogFar, vFogDepth);
 					col = mix(col, uFogColor, fogF);
 					float alpha = tex.a * uAlpha;
@@ -90,6 +99,7 @@ const Mesher = {
 				uniforms: u,
 				vertexShader: code.vertexShader,
 				fragmentShader: code.fragmentShader,
+				vertexColors: true,   // declares the per-vertex 'color' (tint) attribute
 				...extra,
 			});
 			return m;
@@ -97,6 +107,7 @@ const Mesher = {
 		this._mats = {
 			opaque: mk('', {}),
 			cutout: mk('CUTOUT', { side: THREE.DoubleSide }),
+			foliage: mk('CUTOUT SWAY', { side: THREE.DoubleSide }),
 			water: mk('WATER CUTOUT', { transparent: true, depthWrite: false, side: THREE.DoubleSide }),
 		};
 		return this._mats;
@@ -134,15 +145,41 @@ const Mesher = {
 			this.CULL_SAME = new Set([blkId('glass'), blkId('glass_pane'), blkId('leaves_oak'), blkId('leaves_pine'), blkId('ice')]);
 		}
 		const buckets = {
-			opaque: { pos: [], uv: [], lig: [], idx: [] },
-			cutout: { pos: [], uv: [], lig: [], idx: [] },
-			water: { pos: [], uv: [], lig: [], idx: [] },
+			opaque: { pos: [], uv: [], lig: [], idx: [], tin: [] },
+			cutout: { pos: [], uv: [], lig: [], idx: [], tin: [] },
+			foliage: { pos: [], uv: [], lig: [], idx: [], tin: [] },
+			water: { pos: [], uv: [], lig: [], idx: [], tin: [] },
 		};
 		const blocks = c.blocks;
 		const ox = c.cx * CHUNK, oz = c.cz * CHUNK;
 		const getB = (x, y, z) => world.getBlock(x, y, z);
 		const getSky = (x, y, z) => world.getSky(x, y, z);
 		const getBL = (x, y, z) => world.getBlockLight(x, y, z);
+
+		// biome tint per column (grass tops, leaves, plants)
+		const BIOME_TINT = {
+			plains: [1.03, 1.0, 0.72], forest: [0.9, 1.06, 0.84], snowy: [0.74, 0.88, 0.95],
+			mountains: [0.87, 0.98, 0.84], desert: [1.05, 1.0, 0.75], beach: [1.03, 1.0, 0.78],
+			ocean: [1.0, 1.0, 1.0],
+		};
+		const tints = new Float32Array(CHUNK * CHUNK * 3);
+		for (let lz = 0; lz < CHUNK; lz++) {
+			for (let lx = 0; lx < CHUNK; lx++) {
+				const b = world.gen.biomeAt(ox + lx, oz + lz);
+				const t = BIOME_TINT[b] || [1, 1, 1];
+				const i = (lz * CHUNK + lx) * 3;
+				tints[i] = t[0]; tints[i + 1] = t[1]; tints[i + 2] = t[2];
+			}
+		}
+		const tintAt = (lx, lz) => {
+			const i = (lz * CHUNK + lx) * 3;
+			return [tints[i], tints[i + 1], tints[i + 2]];
+		};
+
+		// light/heat emitters for ambient particles (flames & smoke)
+		const torchId = blkId('torch'), campfireId = blkId('campfire');
+		const furnLit = blkId('furnace_lit'), smLit = blkId('smoker_lit'), blastLit = blkId('blast_furnace_lit');
+		c.emitters = [];
 
 		for (let y = 0; y < WORLD_H; y++) {
 			for (let lz = 0; lz < CHUNK; lz++) {
@@ -154,12 +191,22 @@ const Mesher = {
 					const wx = ox + lx, wz = oz + lz;
 					const meta = world.meta.get(bkey(wx, y, wz));
 					const shape = def.shape;
+					if (id === torchId || id === campfireId) {
+						c.emitters.push([wx, y, wz, id === campfireId ? 'flame' : 'flame']);
+					} else if (id === furnLit || id === smLit || id === blastLit) {
+						c.emitters.push([wx, y, wz, 'smoke']);
+					}
 					if (shape === 'cube' || shape === 'cactus') {
-						this.emitCube(buckets, world, wx, y, wz, id, def, meta, getB, getSky, getBL);
+						// tint grass tops & all leaf faces by biome
+						let tint = null;
+						if ((def.name === 'grass' || def.name === 'leaves_oak' || def.name === 'leaves_pine')) tint = tintAt(lx, lz);
+						this.emitCube(buckets, world, wx, y, wz, id, def, meta, getB, getSky, getBL, tint);
 					} else if (shape === 'liquid' || def.name === 'ice') {
 						this.emitLiquid(buckets, world, wx, y, wz, id, def, getB, getSky, getBL);
 					} else {
-						this.emitCustom(buckets, world, wx, y, wz, id, def, meta, getB, getSky, getBL);
+						// plants (cross shapes) sway in the wind and carry the biome tint
+						const isPlant = shape === 'cross';
+						this.emitCustom(buckets, world, wx, y, wz, id, def, meta, getB, getSky, getBL, isPlant ? tintAt(lx, lz) : null, isPlant);
 					}
 				}
 			}
@@ -170,9 +217,11 @@ const Mesher = {
 		const mats = this.mats();
 		c.meshO = this.makeMesh(buckets.opaque, mats.opaque, ox, oz);
 		c.meshC = this.makeMesh(buckets.cutout, mats.cutout, ox, oz);
+		c.meshF = this.makeMesh(buckets.foliage, mats.foliage, ox, oz);
 		c.meshW = this.makeMesh(buckets.water, mats.water, ox, oz);
 		if (c.meshO) world.group.add(c.meshO);
 		if (c.meshC) world.group.add(c.meshC);
+		if (c.meshF) world.group.add(c.meshF);
 		if (c.meshW) world.group.add(c.meshW);
 		c.meshed = true;
 	},
@@ -185,6 +234,9 @@ const Mesher = {
 		const lig = new Uint8Array(b.lig.length);
 		for (let i = 0; i < b.lig.length; i++) lig[i] = Math.max(0, Math.min(255, Math.round(b.lig[i] * 255)));
 		g.setAttribute('alight', new THREE.BufferAttribute(lig, 3, true));
+		const tin = new Uint8Array(b.tin.length);
+		for (let i = 0; i < b.tin.length; i++) tin[i] = Math.max(0, Math.min(255, Math.round((b.tin[i] === undefined ? 1 : b.tin[i]) * 255)));
+		g.setAttribute('color', new THREE.BufferAttribute(tin, 3, true));
 		g.setIndex(b.idx);
 		g.computeBoundingSphere();
 		const mesh = new THREE.Mesh(g, mat);
@@ -195,7 +247,7 @@ const Mesher = {
 	},
 
 	disposeChunkMeshes(c, keepFlag) {
-		for (const k of ['meshO', 'meshC', 'meshW']) {
+		for (const k of ['meshO', 'meshC', 'meshF', 'meshW']) {
 			if (c[k]) {
 				c[k].parent && c[k].parent.remove(c[k]);
 				c[k].geometry.dispose();
@@ -206,7 +258,7 @@ const Mesher = {
 	disposeChunk(c) { this.disposeChunkMeshes(c); c.meshed = false; },
 
 	/* ---------------------------------------------------------- cube */
-	emitCube(buckets, world, x, y, z, id, def, meta, getB, getSky, getBL) {
+	emitCube(buckets, world, x, y, z, id, def, meta, getB, getSky, getBL, tint) {
 		const bucket = def.name === 'glass' || def.name === 'glass_pane' || def.name === 'spawner' || def.name === 'leaves_oak' || def.name === 'leaves_pine' || def.name === 'ice' ? buckets.cutout : buckets.opaque;
 		const isCactus = def.shape === 'cactus';
 		const tiles = def.tiles;
@@ -233,9 +285,11 @@ const Mesher = {
 
 			// per-vertex data
 			const light = this.faceLight(world, x, y, z, f, getB, getSky, getBL);
-			const pos = bucket.pos, uvs = bucket.uv, lig = bucket.lig, idx = bucket.idx;
+			const pos = bucket.pos, uvs = bucket.uv, lig = bucket.lig, idx = bucket.idx, tin = bucket.tin;
 			const vi = pos.length / 3;
 			const lx = x & 15, lz = z & 15;
+			// grass tint applies to the top face only; leaves tint every face
+			const useTint = tint && (f === 2 || def.name.startsWith('leaves'));
 			for (let k = 0; k < 4; k++) {
 				const corner = face.c[k];
 				let px = corner[0], py = corner[1], pz = corner[2];
@@ -253,6 +307,8 @@ const Mesher = {
 				}
 				uvs.push(u, v);
 				lig.push(light[k][0], light[k][1], light[k][2]);
+				if (useTint) tin.push(tint[0], tint[1], tint[2]);
+				else tin.push(1, 1, 1);
 			}
 			// anisotropy-corrected triangles
 			const a0 = light[0][2], a1 = light[1][2], a2 = light[2][2], a3 = light[3][2];
@@ -318,6 +374,7 @@ const Mesher = {
 				b.pos.push(lx + corners[k][0], y + corners[k][1], lz + corners[k][2]);
 				b.uv.push(uvs[k][0], uvs[k][1]);
 				b.lig.push(sky, bl, shade);
+				b.tin.push(1, 1, 1);
 			}
 			b.idx.push(vi, vi + 1, vi + 2, vi, vi + 2, vi + 3);
 		};
@@ -347,20 +404,21 @@ const Mesher = {
 	},
 
 	/* ---------------------------------------------------------- custom shapes */
-	emitCustom(buckets, world, x, y, z, id, def, meta, getB, getSky, getBL) {
-		const bucket = def.name === 'ice' ? buckets.water : buckets.cutout;
+	emitCustom(buckets, world, x, y, z, id, def, meta, getB, getSky, getBL, tint, isPlant) {
+		const bucket = isPlant ? buckets.foliage : (def.name === 'ice' ? buckets.water : buckets.cutout);
 		const sky = getSky(x, y, z) / 15, bl = getBL(x, y, z) / 15;
 		const L = [sky, bl];
+		const T = tint || [1, 1, 1];
 		const shape = def.shape;
 		const tiles = def.tiles;
 		const tileOf = (t) => TileIndex[t] || 0;
 
 		const box = (x0, y0, z0, x1, y1, z1, tileTop, tileSide, tileBottom, tileFront, facing) => {
-			this.emitBox(bucket, x, y, z, [x0, y0, z0, x1, y1, z1], tileTop, tileSide, tileBottom, tileFront, facing, L);
+			this.emitBox(bucket, x, y, z, [x0, y0, z0, x1, y1, z1], tileTop, tileSide, tileBottom, tileFront, facing, L, T);
 		};
 
 		if (shape === 'cross') {
-			this.emitCross(bucket, x, y, z, tileOf(tiles.all), L);
+			this.emitCross(bucket, x, y, z, tileOf(tiles.all), L, T);
 		} else if (shape === 'torch') {
 			let ox = 0, oz = 0;
 			if (meta && meta.wall) { ox = meta.wall[0] * 0.22; oz = meta.wall[1] * 0.22; }
@@ -405,6 +463,7 @@ const Mesher = {
 				bucket.pos.push(lxl + q[k][0], y + q[k][1], lzl + q[k][2]);
 				bucket.uv.push(k === 0 || k === 3 ? uv.u0 : uv.u1, k < 2 ? uv.v0 : uv.v1);
 				bucket.lig.push(L[0], L[1], 0.95);
+				bucket.tin.push(1, 1, 1);
 			}
 			bucket.idx.push(vi, vi + 1, vi + 2, vi, vi + 2, vi + 3);
 		} else if (shape === 'door') {
@@ -443,7 +502,7 @@ const Mesher = {
 		} else if (shape === 'campfire') {
 			const t = tileOf('campfire_log');
 			this.emitBox(bucket, x, y, z, [1 / 16, 0, 1 / 16, 15 / 16, 4 / 16, 15 / 16], t, t, t, null, 0, L);
-			this.emitCross(bucket, x, y + 3 / 16, z, tileOf('flame'), [Math.max(sky, 1), 1], 0.6, 0.75);
+			this.emitCross(bucket, x, y + 3 / 16, z, tileOf('flame'), [Math.max(sky, 1), 1], [1, 1, 1], 0.6, 0.75);
 		} else if (shape === 'sign') {
 			const t = tileOf(tiles.all);
 			this.emitBox(bucket, x, y, z, [7 / 16, 0, 7 / 16, 9 / 16, 10 / 16, 9 / 16], t, t, t, null, 0, L);
@@ -463,7 +522,8 @@ const Mesher = {
 	},
 
 	/** Emit a sub-box with proportional UVs (correct for slabs, torches, chests...). */
-	emitBox(bucket, x, y, z, b, tileTopIdx, tileSideIdx, tileBottomIdx, tileFrontIdx, facing, L, thinSides, slabTop, doorHalf) {
+	emitBox(bucket, x, y, z, b, tileTopIdx, tileSideIdx, tileBottomIdx, tileFrontIdx, facing, L, tint, thinSides, slabTop, doorHalf) {
+		const T = tint || [1, 1, 1];
 		const [x0, y0, z0, x1, y1, z1] = b;
 		const fd = [[0, 0, 1], [1, 0, 0], [0, 0, -1], [-1, 0, 0]][facing || 0];
 		const quads = [
@@ -496,13 +556,15 @@ const Mesher = {
 				bucket.uv.push(u, v);
 				const shade = q.f[1] === 1 ? 1.0 : q.f[1] === -1 ? 0.55 : 0.82;
 				bucket.lig.push(L[0], L[1], shade);
+				bucket.tin.push(T[0], T[1], T[2]);
 			}
 			bucket.idx.push(vi, vi + 1, vi + 2, vi, vi + 2, vi + 3);
 		}
 	},
 
-	emitCross(bucket, x, y, z, tileIdx, L, yStart, yEnd) {
+	emitCross(bucket, x, y, z, tileIdx, L, tint, yStart, yEnd) {
 		const uv = tileUV(tileIdx);
+		const T = tint || [1, 1, 1];
 		yStart = yStart || 0; yEnd = yEnd || 1;
 		const lx = x & 15, lz = z & 15;
 		const quads = [
@@ -518,6 +580,7 @@ const Mesher = {
 				bucket.pos.push(lx + c[k][0], y + c[k][1], lz + c[k][2]);
 				bucket.uv.push(k === 0 || k === 3 ? uv.u0 : uv.u1, k < 2 ? uv.v0 : uv.v1);
 				bucket.lig.push(L[0], L[1], 1.0);
+				bucket.tin.push(T[0], T[1], T[2]);
 			}
 			bucket.idx.push(vi, vi + 1, vi + 2, vi, vi + 2, vi + 3);
 		}
