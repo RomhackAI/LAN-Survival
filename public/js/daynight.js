@@ -93,7 +93,7 @@ class DayNight {
 		this.stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 1.8, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, fog: false }));
 		this.group.add(this.stars);
 
-		// clouds
+		// clouds: two layers for parallax depth
 		this.clouds = new THREE.Mesh(
 			new THREE.PlaneGeometry(1000, 1000),
 			new THREE.MeshBasicMaterial({ map: makeCloudTexture(), transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide, fog: false })
@@ -101,6 +101,14 @@ class DayNight {
 		this.clouds.rotation.x = -Math.PI / 2;
 		this.clouds.position.y = 108;
 		this.group.add(this.clouds);
+		this.cloudsHigh = new THREE.Mesh(
+			new THREE.PlaneGeometry(1600, 1600),
+			new THREE.MeshBasicMaterial({ map: makeCloudTexture(), transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide, fog: false })
+		);
+		this.cloudsHigh.rotation.x = -Math.PI / 2;
+		this.cloudsHigh.position.y = 126;
+		this.cloudsHigh.material.map.repeat.set(4, 4);
+		this.group.add(this.cloudsHigh);
 
 		this.u = Mesher.uniforms();
 		this._topDay = new THREE.Color(0.30, 0.52, 0.93);
@@ -161,12 +169,16 @@ class DayNight {
 		this.sky.position.set(cx, cy, cz);
 		this.clouds.position.x = playerPos.x;
 		this.clouds.position.z = playerPos.z;
+		this.cloudsHigh.position.x = playerPos.x * 0.9;
+		this.cloudsHigh.position.z = playerPos.z * 0.9;
 		const t = performance.now() / 1000;
 		this.clouds.material.map.offset.set(t * 0.0015, 0);
+		this.cloudsHigh.material.map.offset.set(t * 0.0009, 0.0002);
 		this.clouds.material.opacity = 0.5 + 0.28 * f;
 		// clouds pick up the light: dim at night, warm at dawn/dusk
 		const cb = 0.35 + 0.65 * f;
 		this.clouds.material.color.setRGB(Math.min(1, cb * (1 + duskAmt * 0.4)), cb * (1 - duskAmt * 0.05), cb * (1 - duskAmt * 0.4));
+		this.cloudsHigh.material.color.copy(this.clouds.material.color);
 
 		this.u.uTime.value = t;
 		// fog color matches the horizon

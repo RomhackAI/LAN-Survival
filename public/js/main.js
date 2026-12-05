@@ -1133,7 +1133,7 @@ class Game {
 		this.input.right = !!this.keys.KeyD || !!this.keys.ArrowRight;
 		this.input.space = !!this.keys.Space;
 		this.input.sneak = !!this.keys.ShiftLeft || !!this.keys.ShiftRight;
-		this.input.sprint = !!this.keys.ControlLeft || !!this.keys.ControlRight;
+		this.input.sprint = !!this.keys.KeyR;
 
 		// advance the day/night clock (the sun actually moves now)
 		const prevTime = w.time;

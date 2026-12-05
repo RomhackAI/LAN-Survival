@@ -77,7 +77,9 @@ const Mesher = {
 						float atten = uLightLevel * clamp(1.0 - d / 9.0, 0.0, 1.0);
 						block = max(block, atten);
 					}
-					float l = clamp(max(sky, block), 0.05, 1.0);
+					// per-channel light: moonlight is cool blue, sunlight neutral
+					vec3 skyCol = vec3(sky) * mix(vec3(0.72, 0.82, 1.12), vec3(1.0), clamp(uDay, 0.0, 1.0));
+					vec3 l = clamp(max(skyCol, vec3(block)), 0.05, 1.0);
 					vec3 col = tex.rgb * vTint * vLight.b * l;
 					col *= mix(vec3(1.0), vec3(1.13, 1.02, 0.86), clamp(block - sky * 0.7, 0.0, 1.0));
 					${d.includes('WATER') ? 'col += vec3(0.09, 0.11, 0.13) * (0.5 + 0.5 * sin(uTime * 2.0 + vWorldPos.x * 2.2 + vWorldPos.z * 1.7));' : ''}
@@ -288,8 +290,9 @@ const Mesher = {
 			const pos = bucket.pos, uvs = bucket.uv, lig = bucket.lig, idx = bucket.idx, tin = bucket.tin;
 			const vi = pos.length / 3;
 			const lx = x & 15, lz = z & 15;
-			// grass tint applies to the top face only; leaves tint every face
-			const useTint = tint && (f === 2 || def.name.startsWith('leaves'));
+			// grass tints its top AND side faces (sides carry the green overlay);
+			// leaves tint every face
+			const useTint = tint && (f !== 3 && (def.name === 'grass' || def.name.startsWith('leaves')));
 			for (let k = 0; k < 4; k++) {
 				const corner = face.c[k];
 				let px = corner[0], py = corner[1], pz = corner[2];

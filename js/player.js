@@ -131,6 +131,8 @@ class Player {
 		const wasGround = b.onGround;
 		b.onGround = false;
 		const sneakSave = sneaking && wasGround && !this.flying;
+		const targetEye = sneaking ? 1.32 : 1.62;
+		this.eyeH += (targetEye - this.eyeH) * Math.min(1, dt * 14);
 		b.move(dt);
 		if (sneakSave && !this.groundBelow()) {
 			// undo horizontal movement that would walk off an edge

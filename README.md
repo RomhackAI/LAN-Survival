@@ -36,7 +36,7 @@ Then: *Create New World* → punch trees → craft tools → dig down → don't 
 | **Mouse** | Look (click the game to capture the pointer) |
 | **Space** | Jump / swim up (double-tap: toggle fly in creative) |
 | **Shift** | Sneak (won't fall off edges) / fly down |
-| **Ctrl** | Sprint |
+| **R** | Sprint (hold) |
 | **Left mouse** | Dig (hold) / attack |
 | **Right mouse** | Place block / use (doors, chests, eat, bow, buckets…) — hold to eat or draw a bow |
 | **Middle mouse** | Pick block (creative) |

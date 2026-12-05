@@ -81,7 +81,15 @@ function cobblePaint(P, rng) {
 	}
 }
 function stonePaint(P, rng) { P.speck(STONE, 7); P.blobs([110, 110, 110], 4, true); P.blobs([138, 138, 138], 3, true); }
-function orePaint(P, rng, c, n) { stonePaint(P, rng); for (let i = 0; i < n; i++) { const x = 1 + (rng() * 12 | 0), y = 1 + (rng() * 12 | 0); P.rect(x, y, 2, 2, c); P.px(x, y, [clamp255(c[0] + 25), clamp255(c[1] + 25), clamp255(c[2] + 25)]); } }
+function orePaint(P, rng, c, n) {
+	stonePaint(P, rng);
+	for (let i = 0; i < n; i++) {
+		const x = 1 + (rng() * 12 | 0), y = 1 + (rng() * 12 | 0);
+		P.rect(x, y, 2, 2, c);
+		P.px(x, y, [clamp255(c[0] + 45), clamp255(c[1] + 45), clamp255(c[2] + 45)]);   // sparkle
+		P.px(x + 1, y + 1, [clamp255(c[0] - 30), clamp255(c[1] - 30), clamp255(c[2] - 30)]);
+	}
+}
 function planksPaint(P, rng, base) {
 	base = base || WOOD;
 	P.speck(base, 6);
@@ -95,11 +103,17 @@ function planksPaint(P, rng, base) {
 }
 function logSidePaint(P, rng, c) {
 	P.fill([c[0] - 8, c[1] - 8, c[2] - 8]);
+	// bark streaks
 	for (let x = 0; x < 16; x++) {
 		const k = ((x * 7919) % 5) - 2;
 		P.vline(x, 0, 15, [c[0] + k * 9, c[1] + k * 9, c[2] + k * 9]);
+		if (x % 3 === 0) P.vline(x, 3, 12, [c[0] + k * 9 - 22, c[1] + k * 9 - 22, c[2] + k * 9 - 20]);
 	}
 	P.blobs([c[0] - 35, c[1] - 35, c[2] - 35], 3, true);
+	// a knot
+	const kx = 3 + (rng() * 10 | 0), ky = 3 + (rng() * 8 | 0);
+	P.rect(kx, ky, 2, 3, [c[0] - 42, c[1] - 42, c[2] - 42]);
+	P.px(kx, ky, [c[0] - 55, c[1] - 55, c[2] - 55]);
 }
 function logTopPaint(P, rng, c) {
 	P.fill([c[0] - 20, c[1] - 20, c[2] - 20]);
@@ -109,12 +123,14 @@ function logTopPaint(P, rng, c) {
 			P.px(Math.round(8 + Math.cos(t) * ring), Math.round(8 + Math.sin(t) * ring), [c[0] + ring * 3, c[1] + ring * 3, c[2] + ring * 3]);
 		}
 	}
-	P.px(8, 8, [60, 45, 30]); P.px(7, 8, [60, 45, 30]);
+	P.px(8, 8, [60, 45, 30]); P.px(7, 8, [60, 45, 30]); P.px(8, 7, [50, 38, 26]);
 }
 function leafPaint(P, rng, c) {
 	P.speck(c, 22);
-	P.blobs([c[0] - 25, c[1] - 25, c[2] - 20], 6, true);
-	P.holes(0.18);
+	// layered depth: dark clusters + light clusters
+	P.blobs([c[0] - 30, c[1] - 30, c[2] - 24], 7, true);
+	P.blobs([c[0] + 22, c[1] + 24, c[2] + 16], 5, true);
+	P.holes(0.16);
 }
 function bricksPaint(P, rng) {
 	P.fill([180, 168, 158]);
@@ -169,20 +185,94 @@ function furnaceFront(P, rng, lit, side) {
 
 /* Tile registry: name -> painter. */
 const TILE_PAINTERS = {
-	grass_top: (P, r) => { P.speck(GRASS, 13); P.blobs([92, 152, 54], 5, true); },
-	grass_side: (P, r) => { P.speck(DIRT, 9); for (let x = 0; x < 16; x++) { const h = 2 + (r() * 3 | 0); for (let y = 0; y < h; y++) P.px(x, y, [GRASS[0] + (r() * 16 - 8), GRASS[1] + (r() * 16 - 8), GRASS[2] + (r() * 10 - 5)]); } },
-	dirt: (P, r) => { P.speck(DIRT, 9); P.blobs([110, 76, 50], 5, true); P.blobs([150, 110, 80], 4, true); },
-	stone: stonePaint,
-	cobble: cobblePaint,
+	grass_top: (P, r) => {
+		P.speck(GRASS, 13);
+		P.blobs([92, 152, 52], 6, true);
+		P.blobs([122, 190, 74], 5, true);
+		for (let i = 0; i < 26; i++) {
+			const x = r() * 15 | 0, y0 = r() * 12 | 0, h = 2 + (r() * 3 | 0);
+			P.vline(x, y0, y0 + h, r() < 0.5 ? [88, 146, 50] : [128, 196, 78]);
+		}
+	},
+	grass_top: (P, r) => {
+		P.speck(GRASS, 13);
+		P.blobs([92, 152, 52], 6, true);
+		P.blobs([122, 190, 74], 5, true);
+		// grass blade streaks
+		for (let i = 0; i < 26; i++) {
+			const x = r() * 15 | 0, y0 = r() * 12 | 0, h = 2 + (r() * 3 | 0);
+			P.vline(x, y0, y0 + h, r() < 0.5 ? [88, 146, 50] : [128, 196, 78]);
+		}
+	},
+	grass_side: (P, r) => {
+		P.speck(DIRT, 9);
+		P.blobs([110, 76, 50], 5, true);
+		P.blobs([150, 110, 80], 4, true);
+		for (let x = 0; x < 16; x++) {
+			const h = 2 + (r() * 3 | 0);
+			for (let y = 0; y < h; y++) P.px(x, y, [GRASS[0] + (r() * 16 - 8), GRASS[1] + (r() * 16 - 8), GRASS[2] + (r() * 10 - 5)]);
+			if (r() < 0.4) P.px(x, h, [GRASS[0] - 12, GRASS[1] - 10, GRASS[2] - 6]);
+		}
+	},
+	dirt: (P, r) => {
+		P.speck(DIRT, 9);
+		P.blobs([110, 76, 50], 6, true);
+		P.blobs([150, 110, 80], 5, true);
+		for (let i = 0; i < 6; i++) P.px(r() * 16 | 0, r() * 16 | 0, [128, 116, 100]);
+	},
+	stone: (P, r) => {
+		P.speck(STONE, 7);
+		P.blobs([112, 112, 112], 4, true);
+		P.blobs([138, 138, 138], 4, true);
+		// faint cracks
+		for (let c = 0; c < 2; c++) {
+			let x = r() * 16 | 0, y = r() * 16 | 0;
+			for (let s = 0; s < 5; s++) { P.px(x, y, [98, 98, 98]); x += r() < 0.5 ? 1 : 0; y += r() < 0.7 ? 1 : 0; }
+		}
+	},
+	cobble: (P, r) => {
+		P.fill([78, 78, 78]);   // mortar between stones
+		for (let i = 0; i < 10; i++) {
+			const x = (r() * 13 | 0), y = (r() * 13 | 0), w = 3 + (r() * 3 | 0), h = 3 + (r() * 2 | 0);
+			const g = 100 + (r() * 55 | 0);
+			P.rect(x, y, w, h, [g, g, g]);
+			P.hline(y, x, x + w - 1, [g + 22, g + 22, g + 22]);
+			P.vline(x, y, y + h - 1, [g + 14, g + 14, g + 14]);
+			P.hline(y + h - 1, x, x + w - 1, [g - 28, g - 28, g - 28]);
+		}
+	},
 	mossy: (P, r) => { cobblePaint(P, r); for (let i = 0; i < 22; i++) P.px(r() * 16 | 0, r() * 16 | 0, [88, 120, 60]); },
 	bricks: bricksPaint,
 	stonebricks: (P, r) => stoneBricksPaint(P, r, false),
 	stonebricks_cracked: (P, r) => stoneBricksPaint(P, r, true),
-	sand: (P, r) => { P.speck(SAND, 7); P.blobs([200, 188, 140], 4, true); },
+	sand: (P, r) => {
+		P.speck(SAND, 7);
+		// wind ripples
+		for (const y of [3, 8, 13]) {
+			for (let x = 0; x < 16; x++) {
+				if ((x + y) % 4 !== 3) P.px(x, (y + (x % 3 === 0 ? 1 : 0)) % 16, [206, 193, 146]);
+			}
+		}
+		P.blobs([228, 216, 170], 3, false);
+	},
 	sandstone_top: (P, r) => P.speck([216, 203, 155], 4),
 	sandstone_side: (P, r) => { P.speck([216, 203, 155], 5); P.hline(0, 0, 15, [190, 176, 128]); P.hline(15, 0, 15, [190, 176, 128]); P.hline(7, 0, 15, [200, 187, 139]); P.rect(0, 8, 16, 1, [204, 191, 143]); },
-	gravel: (P, r) => { P.fill([136, 126, 126]); for (let i = 0; i < 20; i++) { const g = 90 + (r() * 80 | 0); P.rect(r() * 14 | 0, r() * 14 | 0, 2, 2, [g, g - 4, g - 8]); } },
-	snow: (P, r) => P.speck(SNOWC, 4),
+	gravel: (P, r) => {
+		P.fill([128, 120, 118]);
+		for (let i = 0; i < 22; i++) {
+			const x = r() * 14 | 0, y = r() * 14 | 0;
+			const g = 85 + (r() * 80 | 0);
+			P.rect(x, y, 2, 2, [g, g - 4, g - 8]);
+			P.px(x, y, [g + 20, g + 16, g + 12]);
+			P.px(x + 1, y + 1, [g - 22, g - 26, g - 30]);
+		}
+	},
+	snow: (P, r) => {
+		P.speck(SNOWC, 4);
+		// sparkle dots
+		for (let i = 0; i < 8; i++) P.px(r() * 16 | 0, r() * 16 | 0, [255, 255, 255]);
+		P.blobs([228, 236, 246], 3, true);
+	},
 	snow_side: (P, r) => { P.speck(DIRT, 9); for (let x = 0; x < 16; x++) { const h = 3 + (r() * 2 | 0); for (let y = 0; y < h; y++) P.px(x, y, [SNOWC[0] - (r() * 6), SNOWC[1] - (r() * 4), SNOWC[2]]); } },
 	log_oak: (P, r) => logSidePaint(P, r, DARKWOOD),
 	log_oak_top: (P, r) => logTopPaint(P, r, DARKWOOD),
@@ -190,7 +280,23 @@ const TILE_PAINTERS = {
 	log_pine_top: (P, r) => logTopPaint(P, r, PINEB),
 	leaves_oak: (P, r) => leafPaint(P, r, LEAFO),
 	leaves_pine: (P, r) => leafPaint(P, r, LEAFP),
-	planks: (P, r) => planksPaint(P, r),
+	planks: (P, r) => {
+		const base = WOOD;
+		P.speck(base, 6);
+		for (let row = 0; row < 4; row++) {
+			const y = row * 4;
+			P.hline(y, 0, 15, [base[0] - 42, base[1] - 42, base[2] - 42]);
+			P.hline(y + 1, 0, 15, [base[0] + 12, base[1] + 12, base[2] + 12]);
+			// wavy grain
+			let gy = y + 2;
+			for (let x = 0; x < 16; x++) {
+				P.px(x, gy, [base[0] - 18, base[1] - 18, base[2] - 18]);
+				if (r() < 0.3) gy = Math.max(y + 2, Math.min(y + 3, gy + (r() < 0.5 ? 1 : -1)));
+			}
+			const nx = row % 2 === 0 ? 2 : 13;
+			P.px(nx, y + 1, [70, 55, 40]); P.px(nx, y + 2, [70, 55, 40]);
+		}
+	},
 	bookshelf: (P, r) => {
 		planksPaint(P, r);
 		P.rect(0, 0, 16, 2, [140, 110, 66]); P.rect(0, 7, 16, 2, [140, 110, 66]); P.rect(0, 14, 16, 2, [140, 110, 66]);
