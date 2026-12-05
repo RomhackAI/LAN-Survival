@@ -27,11 +27,9 @@ class Projectiles {
 	}
 
 	spawnBall(type, x, y, z, dir, speed, owner) {
-		const colors = { snowball: 0xf0f4fa, egg: 0xf0e8d8, potion: 0xc060d0 };
-		const mesh = new THREE.Mesh(
-			new THREE.SphereGeometry(0.12, 6, 5),
-			new THREE.MeshBasicMaterial({ color: colors[type] || 0xffffff })
-		);
+		const colors = { snowball: 0xf0f4fa, egg: 0xf0e8d8, potion: 0xc060d0, pearl: 0x1e6680 };
+		const geo = type === 'pearl' ? new THREE.SphereGeometry(0.16, 8, 6) : new THREE.SphereGeometry(0.12, 6, 5);
+		const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: colors[type] || 0xffffff }));
 		this.group.add(mesh);
 		this.list.push({
 			type, x, y, z, vx: dir.x * speed, vy: dir.y * speed, vz: dir.z * speed,
@@ -101,6 +99,17 @@ class Projectiles {
 						p.stuck = true;
 						p.life = 0;
 						Sfx.play('arrow_hit', 1);
+					} else if (p.type === 'pearl') {
+						// ender pearl: teleport the thrower to the landing spot
+						if (p.owner === 'player' && player && !player.dead) {
+							const back = { x: p.x - p.vx * 0.03, y: p.y - p.vy * 0.03 + 0.9, z: p.z - p.vz * 0.03 };
+							player.body.pos.x = back.x; player.body.pos.y = Math.max(1, back.y); player.body.pos.z = back.z;
+							player.body.vel = { x: 0, y: 0, z: 0 };
+							player.damage(2, 'pearl');
+							Sfx.play('teleport', 1);
+							this.scene.userData.camera && null;
+						}
+						hit = true;
 					} else {
 						if (p.type === 'egg') Sfx.play('pop', 0.6);
 						hit = true;

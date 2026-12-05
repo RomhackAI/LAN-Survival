@@ -105,7 +105,8 @@ class Game {
 					break;
 				case 'Escape': this.setPaused(true); break;
 				case 'KeyQ': this.dropHeld(); break;
-				case 'KeyF': this.cameraMode = (this.cameraMode + 1) % 2; break;
+				case 'KeyF': this.cameraMode = (this.cameraMode + 1) % 3; break;
+				case 'KeyM': UI.toggleMinimap(); break;
 				case 'F3': this.debugOn = !this.debugOn; UI.setDebugVisible(this.debugOn); e.preventDefault(); break;
 				case 'Digit1': case 'Digit2': case 'Digit3': case 'Digit4': case 'Digit5':
 				case 'Digit6': case 'Digit7': case 'Digit8': case 'Digit9':
@@ -128,8 +129,7 @@ class Game {
 			if (!locked()) { canvas.requestPointerLock(); return; }
 			if (e.button === 0) { this.mouse.lmb = true; this.primaryAction(); }
 			else if (e.button === 2) { this.mouse.rmb = true; this.useAction(); }
-			else if (e.button === 1) { this.pickBlock(); e.preventDefault(); }
-		});
+			else if (e.button === 1) { this.pickBlock(); e.preventDefault(); }		});
 		document.addEventListener('mouseup', (e) => {
 			if (e.button === 0) { this.mouse.lmb = false; this.mining = null; }
 			if (e.button === 2) {
@@ -143,12 +143,13 @@ class Game {
 			const s = UI.settings;
 			const mx = e.movementX * 0.0022 * s.sens;
 			const my = e.movementY * 0.0022 * s.sens * (s.invertY ? -1 : 1);
-			if (this.cameraMode === 0) {
-				this.player.yaw -= mx;
-				this.player.pitch = Math.max(-1.55, Math.min(1.55, this.player.pitch - my));
-			} else {
+			if (this.cameraMode === 1) {
 				this.birdYaw -= mx;
 				this.birdPitch = Math.max(0.25, Math.min(1.45, this.birdPitch + my * 0.8));
+			} else {
+				// first-person and over-the-shoulder both aim the player directly
+				this.player.yaw -= mx;
+				this.player.pitch = Math.max(-1.55, Math.min(1.55, this.player.pitch - my));
 			}
 		});
 		window.addEventListener('wheel', (e) => {
@@ -234,9 +235,13 @@ class Game {
 		this.fishing = new Fishing(this.projectiles);
 		this.mobs = new MobManager(this.world, this.scene, this.drops, this.effects);
 		this.daynight = new DayNight(this.scene, this.camera);
+		this.rain = new RainSystem(this.scene, this.world);
 		this.playTime = 0;
 
 		this.world.onNaturalDrop = (x, y, z, stack) => this.drops.spawn(x, y, z, stack);
+		this.world.onWeatherStart = (type) => {
+			UI.toast(type === 'storm' ? 'A thunderstorm rolls in...' : 'It starts to rain...');
+		};
 		this.world.onSpawnerTrigger = (x, y, z, kind) => {
 			if (this.mobs.nearCount(x, z, 9) < 5) {
 				for (let i = 0; i < 2; i++) {
@@ -273,6 +278,7 @@ class Game {
 			// nothing: punch trees, Minecraft-style
 		}
 		if (!saveData) this.mobs.initialPopulate(this.player);
+		this.buildPlayerModel();
 
 		this.state = 'playing';
 		UI.showLoading(false);
@@ -313,12 +319,47 @@ class Game {
 		});
 	}
 
+	// build the visible player model (shown in third-person / bird's-eye views)
+	buildPlayerModel() {
+		if (this.playerModel) { this.scene.add(this.playerModel); return; }
+		const g = new THREE.Group();
+		const mk = (w, h, d, color, x, y, z, pivotTop) => {
+			const geo = new THREE.BoxGeometry(w, h, d);
+			if (pivotTop) geo.translate(0, -h / 2, 0);
+			const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color }));
+			m.position.set(x, y, z);
+			g.add(m);
+			return m;
+		};
+		// steve-ish: skin head, cyan shirt, blue pants
+		const legs = [mk(0.24, 0.78, 0.24, 0x35357d, -0.13, 0.78, 0, true), mk(0.24, 0.78, 0.24, 0x35357d, 0.13, 0.78, 0, true)];
+		const body = mk(0.52, 0.72, 0.3, 0x00a8a8, 0, 1.14, 0);
+		const arms = [mk(0.2, 0.72, 0.2, 0x00a8a8, -0.36, 1.44, 0, true), mk(0.2, 0.72, 0.2, 0x00a8a8, 0.36, 1.44, 0, true)];
+		const head = mk(0.48, 0.48, 0.48, 0xd8a878, 0, 1.78, 0);
+		// face
+		const face = (w, h, d, color, x, y, z, parent) => {
+			const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color }));
+			m.position.set(x, y, z);
+			(parent || g).add(m);
+			return m;
+		};
+		face(0.09, 0.06, 0.03, 0x2a2a4a, -0.11, 0.03, -0.25, head);
+		face(0.09, 0.06, 0.03, 0x2a2a4a, 0.11, 0.03, -0.25, head);
+		face(0.16, 0.05, 0.03, 0x5a3a24, -0.12, 0.14, -0.25, head);
+		face(0.16, 0.05, 0.03, 0x5a3a24, 0.12, 0.14, -0.25, head);
+		this.playerModel = g;
+		this.playerModelParts = { legs, arms, head };
+		this.scene.add(g);
+	}
+
 	disposeWorld() {
 		if (!this.world) return;
 		this.world.dispose();
 		this.mobs && this.mobs.clear();
 		this.drops && this.drops.clear();
 		this.projectiles && this.projectiles.clear();
+		if (this.rain) { this.rain.rain.parent && this.rain.rain.parent.remove(this.rain.rain); this.rain.snow.parent && this.rain.snow.parent.remove(this.rain.snow); }
+		if (this.playerModel) { this.scene.remove(this.playerModel); }
 		for (const [, m] of this._signMeshes) this.scene.remove(m);
 		this._signMeshes.clear();
 		this.world = null; this.player = null;
@@ -656,8 +697,9 @@ class Game {
 			return;
 		}
 		// throwables
-		if (held.id === 'snowball' || held.id === 'egg') {
-			this.projectiles.spawnBall(held.id === 'snowball' ? 'snowball' : 'egg', eye.x + dir.x * 0.4, eye.y, eye.z + dir.z * 0.4, dir, 18, 'player');
+		if (held.id === 'snowball' || held.id === 'egg' || held.id === 'ender_pearl') {
+			const ptype = held.id === 'snowball' ? 'snowball' : held.id === 'egg' ? 'egg' : 'pearl';
+			this.projectiles.spawnBall(ptype, eye.x + dir.x * 0.4, eye.y, eye.z + dir.z * 0.4, dir, 20, 'player');
 			this.consumeHeld();
 			Sfx.play('bow', 0.7);
 			return;
@@ -754,6 +796,7 @@ class Game {
 		if (def.frontTile || def.interact === 'chest' || def.name === 'furnace' || def.name === 'smoker' || def.name === 'blast_furnace' || def.name === 'pumpkin' || def.name === 'barrel') {
 			meta.facing = facing;
 		}
+		if (def.shape === 'stairs') meta.facing = facing;   // stairs ascend toward the facing side
 		if (def.shape === 'door') {
 			const above = w.getBlock(t.x, t.y + 1, t.z);
 			if (above !== 0 && !(B.list[above] || {}).replaceable) return;
@@ -1017,7 +1060,7 @@ class Game {
 			const targetFov = UI.settings.fov + (p.sprinting ? 6 : 0);
 			this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 8);
 			this.camera.updateProjectionMatrix();
-		} else {
+		} else if (this.cameraMode === 1) {
 			// bird's eye orbit
 			const target = new THREE.Vector3(p.pos.x, p.pos.y + 1.2, p.pos.z);
 			this._birdTarget = this._birdTarget || target.clone();
@@ -1030,6 +1073,37 @@ class Game {
 			this.camera.updateProjectionMatrix();
 			// keep movement aligned with view
 			p.yaw = this.birdYaw;
+		} else {
+			// mode 2: over-the-shoulder third person (camera collision-checked)
+			const eye = p.eye();
+			const dir = p.lookDir();
+			let dist = 3.4;
+			const back = this.world.raycast(eye.x, eye.y, eye.z, -dir.x, -dir.y, -dir.z, dist + 0.4, {});
+			if (back) dist = Math.max(0.4, back.dist - 0.45);
+			this.camera.position.set(eye.x - dir.x * dist, eye.y - dir.y * dist + 0.12, eye.z - dir.z * dist);
+			this.camera.rotation.order = 'YXZ';
+			this.camera.rotation.set(p.pitch, p.yaw, 0);
+			const targetFov = UI.settings.fov + (p.sprinting ? 6 : 0);
+			this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 8);
+			this.camera.updateProjectionMatrix();
+		}
+		// visible player model + held viewmodel only make sense in some modes
+		if (this.playerModel) {
+			this.playerModel.visible = this.cameraMode !== 0;
+			this.heldGroup.visible = this.cameraMode === 0;
+			if (this.playerModel.visible) {
+				const b = p.body;
+				this.playerModel.position.set(b.pos.x, b.pos.y, b.pos.z);
+				this.playerModel.rotation.y = p.yaw;
+				const hSpeed = Math.hypot(b.vel.x, b.vel.z);
+				const swing = Math.sin(p.bob * 3.1) * 0.75 * Math.min(1, hSpeed / 4);
+				const { legs, arms, head } = this.playerModelParts;
+				for (let i = 0; i < 2; i++) {
+					legs[i].rotation.x = i === 0 ? swing : -swing;
+					arms[i].rotation.x = i === 0 ? -swing * 0.8 : swing * 0.8;
+				}
+				head.rotation.x = -p.pitch * 0.6;
+			}
 		}
 		if (this.shakeT > 0) {
 			this.shakeT -= dt;
@@ -1241,9 +1315,11 @@ class Game {
 			this._lastStatsChanged = false;
 		}
 		UI.tick(dt);
-		// day & clock HUD
+		// day & clock HUD + minimap
 		const dayText = `Day ${w.day || 1} · ${this.daynight.clockText()}`;
 		if (dayText !== this._dayText) { this._dayText = dayText; UI.setDayHud(dayText); }
+		this._mapTimer = (this._mapTimer || 0) - dt;
+		if (this._mapTimer <= 0) { this._mapTimer = 0.4; UI.updateMinimap(this); }
 		if (this.debugOn) this.updateDebug();
 
 		// signs + furnace UI refresh
@@ -1271,6 +1347,36 @@ class Game {
 						spawned++;
 					}
 				}
+			}
+		}
+
+		// ---- weather: rain / snow visuals, lightning, thunder, rain sound ----
+		const weather = w.weather;
+		const coldBiome = ['snowy', 'mountains'].includes(w.gen.biomeAt(Math.floor(p.pos.x), Math.floor(p.pos.z)));
+		this.rain.update(dt, p.pos, weather.intensity, coldBiome);
+		if (weather.type === 'storm' && weather.intensity > 0.4) {
+			if (Math.random() < dt / 7) {
+				this.daynight.flash = 1.0;
+				const delay = 400 + Math.random() * 1800;
+				setTimeout(() => Sfx.play('thunder', 1), delay);
+			}
+		}
+		this._rainSfx = (this._rainSfx || 0) - dt;
+		if (this._rainSfx <= 0 && weather.intensity > 0.25) {
+			this._rainSfx = 0.9;
+			const sky = w.getSky(Math.floor(p.pos.x), Math.floor(p.pos.y + 2), Math.floor(p.pos.z));
+			Sfx.play('rain', 0.35 * weather.intensity * (sky >= 12 ? 1 : 0.35));
+		}
+
+		// ---- fireflies at night in forest / plains ----
+		if (this.daynight.dayFactor < 0.22 && Math.random() < dt * 1.5) {
+			const biome = w.gen.biomeAt(Math.floor(p.pos.x), Math.floor(p.pos.z));
+			if (biome === 'forest' || biome === 'plains') {
+				const a = Math.random() * Math.PI * 2;
+				const d = 5 + Math.random() * 10;
+				const fx = p.pos.x + Math.cos(a) * d, fz = p.pos.z + Math.sin(a) * d;
+				const fy = w.gen.heightAt(Math.floor(fx), Math.floor(fz)) + 1.5 + Math.random() * 2;
+				this.effects.burst(fx, fy, fz, [200, 255, 130], 1, 0.2, 0.25, { g: 0, life: 3.5 });
 			}
 		}
 

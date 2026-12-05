@@ -431,7 +431,17 @@ const Mesher = {
 			const top = meta && meta.half === 'top';
 			const t = tileOf(tiles.all);
 			const y0 = top ? 0.5 : 0, y1 = top ? 1 : 0.5;
-			this.emitBox(bucket, x, y, z, [0, y0, 0, 1, y1, 1], t, t, t, null, 0, L, false, top);
+			this.emitBox(bucket, x, y, z, [0, y0, 0, 1, y1, 1], t, t, t, null, 0, L, T, false, top);
+		} else if (shape === 'stairs') {
+			// base half slab + a raised half toward the facing side
+			const t = tileOf(tiles.all);
+			const f = (meta ? meta.facing : 0) || 0;
+			const d = [[0, 0, 1], [1, 0, 0], [0, 0, -1], [-1, 0, 0]][f];
+			this.emitBox(bucket, x, y, z, [0, 0, 0, 1, 0.5, 1], t, t, t, null, 0, L, T);
+			if (d[2] === 1) this.emitBox(bucket, x, y, z, [0, 0.5, 0.5, 1, 1, 1], t, t, t, null, 0, L, T);
+			else if (d[2] === -1) this.emitBox(bucket, x, y, z, [0, 0.5, 0, 1, 1, 0.5], t, t, t, null, 0, L, T);
+			else if (d[0] === 1) this.emitBox(bucket, x, y, z, [0.5, 0.5, 0, 1, 1, 1], t, t, t, null, 0, L, T);
+			else this.emitBox(bucket, x, y, z, [0, 0.5, 0, 0.5, 1, 1], t, t, t, null, 0, L, T);
 		} else if (shape === 'fence') {
 			const t = tileOf(tiles.all);
 			this.emitBox(bucket, x, y, z, [6 / 16, 0, 6 / 16, 10 / 16, 1, 10 / 16], t, t, t, null, 0, L);

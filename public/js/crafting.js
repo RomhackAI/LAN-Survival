@@ -135,6 +135,9 @@ for (const tier of Object.keys(ARMOR_MATS)) {
 R('slab_wood', 6, [[G.PLANKS, G.PLANKS, G.PLANKS]]);
 R('slab_stone', 6, [['stone', 'stone', 'stone']]);
 R('slab_cobble', 6, [[G.COBBLE, G.COBBLE, G.COBBLE]]);
+R('stairs_wood', 4, [[G.PLANKS, null, null], [G.PLANKS, G.PLANKS, null], [G.PLANKS, G.PLANKS, G.PLANKS]]);
+R('stairs_cobble', 4, [[G.COBBLE, null, null], [G.COBBLE, G.COBBLE, null], [G.COBBLE, G.COBBLE, G.COBBLE]]);
+R('stairs_stone', 4, [['stone_bricks', null, null], ['stone_bricks', 'stone_bricks', null], ['stone_bricks', 'stone_bricks', 'stone_bricks']]);
 R('ladder', 3, [[G.STICK, null, G.STICK], [G.STICK, G.STICK, G.STICK], [G.STICK, null, G.STICK]]);
 R('fence', 3, [[G.PLANKS, G.PLANKS, G.PLANKS], [G.STICK, G.STICK, G.STICK]]);
 R('trapdoor', 2, [[G.PLANKS, G.PLANKS, G.PLANKS], [G.PLANKS, G.PLANKS, G.PLANKS]]);

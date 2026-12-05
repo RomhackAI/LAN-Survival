@@ -100,9 +100,12 @@ const Sfx = {
 			case 'slime': this.tone(A({ freq: 300, end: 180, dur: 0.12, type: 'sine', vol: 0.15 })); break;
 			case 'levelup': this.tone(A({ freq: 500, end: 900, dur: 0.2, type: 'sine', vol: 0.15 })); setTimeout(() => this.tone(A({ freq: 700, end: 1200, dur: 0.25, type: 'sine', vol: 0.12 })), 120); break;
 			case 'sizzle': this.noise(N({ dur: 0.4, freq: 5000, filt: 'highpass', vol: 0.08 })); break;
+			case 'rain': this.noise(N({ dur: 0.9, freq: 900, vol: 0.12 })); this.noise(N({ dur: 0.5, freq: 2600, filt: 'highpass', vol: 0.05 })); break;
+			case 'thunder': this.noise(N({ dur: 1.6, freq: 220, vol: 0.5 })); this.tone(A({ freq: 70, end: 32, dur: 1.8, type: 'sine', vol: 0.45 })); setTimeout(() => this.noise(N({ dur: 1.2, freq: 400, vol: 0.25 })), 300); break;
 			case 'thud': this.tone(A({ freq: 120, end: 60, dur: 0.12, type: 'sine', vol: 0.25 })); break;
 			case 'levelup_tool': this.tone(A({ freq: 400, end: 700, dur: 0.15, type: 'triangle', vol: 0.2 })); break;
 			case 'break': this.noise(N({ dur: 0.15, freq: 700, vol: 0.3 })); break;
+			case 'teleport': this.tone(A({ freq: 900, end: 200, dur: 0.25, type: 'sine', vol: 0.25 })); this.tone(A({ freq: 1400, end: 400, dur: 0.2, type: 'sine', vol: 0.15 })); break;
 		}
 	},
 	digSound(mat) {

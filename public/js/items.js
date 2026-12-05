@@ -174,6 +174,7 @@ regItem({ name: 'book', label: 'Book', icon: (P) => { P.rect(4, 2, 9, 12, [140, 
 regItem({ name: 'bowl', label: 'Bowl', icon: bowlIcon(null) });
 regItem({ name: 'name_tag', label: 'Name Tag', icon: (P) => { P.rect(3, 5, 10, 6, [235, 235, 230]); P.rect(4, 6, 8, 4, [250, 250, 246]); dline(P, 7, 11, 10, 14, [180, 180, 180], 1); P.rect(5, 7, 6, 1, [150, 150, 150]); P.rect(5, 9, 4, 1, [150, 150, 150]); } });
 regItem({ name: 'lead', label: 'Lead', icon: (P) => { for (let i = 0; i < 10; i++) P.px(4 + i, 4 + (i % 3), [180, 160, 120]); P.rect(11, 8, 3, 3, [150, 120, 80]); P.px(4, 12, [180, 160, 120]); } });
+regItem({ name: 'ender_pearl', label: 'Ender Pearl', category: 'misc', icon: (P) => { for (let y = 3; y < 13; y++) for (let x = 4; x < 12; x++) { const dx = (x - 8) / 4.2, dy = (y - 8.5) / 5.2; if (dx * dx + dy * dy < 1) P.px(x, y, [22, 66, 80]); } P.px(6, 5, [110, 200, 220]); P.px(7, 6, [90, 170, 200]); P.px(9, 9, [14, 44, 56]); }, throw: 'pearl' });
 
 /* dyes (16 colors, wool palette colors) */
 for (let i = 0; i < 16; i++) {

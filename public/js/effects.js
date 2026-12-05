@@ -83,6 +83,89 @@ class Effects {
 	}
 }
 
+/* ------------------------------------------------------------------ weather visuals */
+/** Rain streaks + snow flakes around the player, plus lightning flashes. */
+class RainSystem {
+	constructor(scene, world) {
+		this.world = world;
+		this.count = 340;
+		// rain: instanced vertical streaks
+		const geo = new THREE.PlaneGeometry(0.045, 0.55);
+		this.rainMat = new THREE.MeshBasicMaterial({ color: 0xaec6e0, transparent: true, opacity: 0.0, depthWrite: false, side: THREE.DoubleSide });
+		this.rain = new THREE.InstancedMesh(geo, this.rainMat, this.count);
+		this.rain.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+		this.rain.frustumCulled = false;
+		scene.add(this.rain);
+		// snow: soft round points
+		const cv = document.createElement('canvas');
+		cv.width = 16; cv.height = 16;
+		const ctx = cv.getContext('2d');
+		const grad = ctx.createRadialGradient(8, 8, 1, 8, 8, 8);
+		grad.addColorStop(0, 'rgba(255,255,255,0.95)');
+		grad.addColorStop(1, 'rgba(255,255,255,0)');
+		ctx.fillStyle = grad;
+		ctx.fillRect(0, 0, 16, 16);
+		const tex = new THREE.CanvasTexture(cv);
+		const sg = new THREE.BufferGeometry();
+		sg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.count * 3), 3));
+		this.snowMat = new THREE.PointsMaterial({ map: tex, size: 0.22, transparent: true, opacity: 0, depthWrite: false });
+		this.snow = new THREE.Points(sg, this.snowMat);
+		this.snow.frustumCulled = false;
+		scene.add(this.snow);
+		this.drops = [];
+		for (let i = 0; i < this.count; i++) this.drops.push({ x: 0, y: -999, z: 0, vy: 20 });
+		this._m = new THREE.Matrix4();
+	}
+
+	spawn(d, px, py, pz, slow) {
+		d.x = px + (Math.random() - 0.5) * 26;
+		d.z = pz + (Math.random() - 0.5) * 26;
+		d.y = py + 10 + Math.random() * 8;
+		d.vy = slow ? 1.6 + Math.random() * 1.4 : 19 + Math.random() * 7;
+	}
+
+	update(dt, playerPos, intensity, snow) {
+		const active = Math.floor(this.count * intensity);
+		const t = performance.now() / 1000;
+		this.rainMat.opacity = snow ? 0 : 0.42 * intensity;
+		this.snowMat.opacity = snow ? 0.85 * intensity : 0;
+		const px = playerPos.x, py = playerPos.y, pz = playerPos.z;
+		const posArr = this.snow.geometry.attributes.position.array;
+		for (let i = 0; i < this.count; i++) {
+			const d = this.drops[i];
+			if (i >= active) {
+				if (d.y > -900) { d.y = -999; this._m.makeScale(0, 0, 0); this.rain.setMatrixAt(i, this._m); posArr[i * 3 + 1] = -999; }
+				continue;
+			}
+			if (d.y < -900 || d.y < py - 6) this.spawn(d, px, py, pz, snow);
+			d.y -= d.vy * dt;
+			if (snow) {
+				d.x += Math.sin(t * 0.8 + i * 1.7) * 0.5 * dt;
+				d.z += Math.cos(t * 0.6 + i * 2.3) * 0.4 * dt;
+			}
+			// stop at the first solid block (roofs shelter the rain)
+			const bx = Math.floor(d.x), by = Math.floor(d.y), bz = Math.floor(d.z);
+			const id = this.world.getBlock(bx, by, bz);
+			if ((id !== 0 && SOLID[id]) || d.y < 0) {
+				this.spawn(d, px, py, pz, snow);
+				continue;
+			}
+			if (snow) {
+				posArr[i * 3] = d.x; posArr[i * 3 + 1] = d.y; posArr[i * 3 + 2] = d.z;
+				this._m.makeScale(0, 0, 0);
+				this.rain.setMatrixAt(i, this._m);
+			} else {
+				this._m.makeTranslation(d.x, d.y, d.z);
+				this.rain.setMatrixAt(i, this._m);
+				posArr[i * 3 + 1] = -999;
+			}
+		}
+		this.rain.count = this.count;
+		this.rain.instanceMatrix.needsUpdate = true;
+		this.snow.geometry.attributes.position.needsUpdate = true;
+	}
+}
+
 /* ------------------------------------------------------------------ explosions */
 /** Explode: destroy blocks, damage + knockback entities. Returns hit info. */
 function explode(world, drops, player, mobs, x, y, z, power, breakBlocks) {

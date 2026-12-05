@@ -212,6 +212,37 @@ const MOB_DEFS = {
 			return { legs: [], head: body, body, core };
 		},
 	},
+	enderman: {
+		hp: 40, speed: 3.4, w: 0.35, h: 2.9, passive: false, aggro: 0, teleporter: true, eyes: true,
+		drops: [{ id: 'ender_pearl', mn: 0, mx: 1 }],
+		build(g) {
+			const black = 0x16121c;
+			const legs = [];
+			for (const x of [-0.11, 0.11]) legs.push(mkPart(g, 0.14, 1.35, 0.14, black, x, 1.35, 0.05, true));
+			const body = mkPart(g, 0.5, 0.85, 0.26, black, 0, 1.78, 0);
+			const arms = [];
+			for (const x of [-0.33, 0.33]) arms.push(mkPart(g, 0.12, 1.25, 0.12, black, x, 2.1, 0.1, true));
+			const head = mkPart(g, 0.46, 0.46, 0.46, black, 0, 2.68, 0);
+			// glowing purple eyes
+			mkPart(head, 0.15, 0.05, 0.04, 0xc06aff, -0.11, 0.04, -0.24);
+			mkPart(head, 0.15, 0.05, 0.04, 0xc06aff, 0.11, 0.04, -0.24);
+			return { legs, head, body, arms };
+		},
+	},
+	squid: {
+		hp: 10, speed: 1.0, w: 0.4, h: 0.9, passive: true, aquatic: true, aggro: 0,
+		drops: [{ id: 'ink_sac', mn: 0, mx: 2 }],
+		build(g) {
+			const body = mkPart(g, 0.72, 0.75, 0.85, 0x2a4a66, 0, 0.75, 0);
+			mkPart(body, 0.18, 0.14, 0.04, 0xd8d8e0, -0.16, 0.1, -0.45);
+			mkPart(body, 0.18, 0.14, 0.04, 0xd8d8e0, 0.16, 0.1, -0.45);
+			const tentacles = [];
+			for (const [x, z] of [[-0.22, -0.25], [0.22, -0.25], [-0.22, 0.25], [0.22, 0.25], [0, -0.28], [0, 0.28]]) {
+				tentacles.push(mkPart(g, 0.1, 0.45, 0.1, 0x223d56, x, 0.42, z, true));
+			}
+			return { legs: tentacles, head: body, body };
+		},
+	},
 };
 
 /* ------------------------------------------------------------------ mob */
@@ -322,6 +353,95 @@ class Mob {
 				if (Math.random() < dt * 6) effects.fireParticles(b.pos.x, b.pos.y + this.def.h * 0.7, b.pos.z);
 				if (this.burnT > 0.5) { this.burnT = 0; this.takeDamage(2, null, false); }
 			}
+		}
+
+		// --- enderman: aggro when the player looks at its eyes, teleports ---
+		if (this.type === 'enderman') {
+			if (!player.dead && dist < 26 && dayF < 0.6) {
+				// is the player looking at the enderman's head?
+				const eye = player.eye();
+				const hx = b.pos.x - eye.x, hy = (b.pos.y + 2.6) - eye.y, hz = b.pos.z - eye.z;
+				const hl = Math.hypot(hx, hy, hz) || 1;
+				const look = player.lookDir();
+				const dot = (hx / hl) * look.x + (hy / hl) * look.y + (hz / hl) * look.z;
+				if (dot > 0.982) {
+					if (this.angry <= 0) {
+						this.angry = 20;
+						Sfx.play('teleport', 0.8);
+						ctx.effects.burst(b.pos.x, b.pos.y + 1.5, b.pos.z, [180, 90, 255], 16, 2, 2, { g: -1, life: 0.8 });
+					} else this.angry = 20;
+				}
+			}
+			this.tpCd = (this.tpCd || 0) - dt;
+			if (this.angry > 0) {
+				if (this.tpCd <= 0 && dist > 1.6) {
+					this.tpCd = 2 + Math.random() * 2.2;
+					this.teleportNear(player);
+				}
+				if (dist < 1.8 && this.attackCd <= 0) {
+					this.attackCd = 1;
+					player.damage(6, 'mob');
+				}
+				if (dist > 30) { this.angry = 0; this.teleportAway(player); }
+			}
+			// water hurts & scatters them
+			if (b.inWater) {
+				this.waterT = (this.waterT || 0) + dt;
+				if (this.waterT > 0.4) { this.waterT = 0; this.takeDamage(1, null, false); this.teleportAway(player); }
+			}
+			// endermen don't take the generic hostile path
+			if (this.angry <= 0) {
+				this.wanderTimer -= dt;
+				if (this.wanderTimer <= 0) {
+					this.wanderTimer = 3 + Math.random() * 5;
+					const a = Math.random() * Math.PI * 2;
+					this.wander = Math.random() < 0.5 ? { x: b.pos.x + Math.cos(a) * 10, z: b.pos.z + Math.sin(a) * 10 } : null;
+				}
+				let mX = 0, mZ = 0;
+				if (this.wander) {
+					const wdx = this.wander.x - b.pos.x, wdz = this.wander.z - b.pos.z;
+					const wl = Math.hypot(wdx, wdz);
+					if (wl > 0.8) { mX = wdx / wl; mZ = wdz / wl; } else this.wander = null;
+				}
+				const spd = this.def.speed * 0.4;
+				b.vel.x += (mX * spd - b.vel.x) * Math.min(1, 8 * dt);
+				b.vel.z += (mZ * spd - b.vel.z) * Math.min(1, 8 * dt);
+				b.vel.y -= 28 * dt;
+				b.onGround = false;
+				const hit = b.move(dt);
+				if ((hit.x || hit.z) && b.onGround && (mX !== 0 || mZ !== 0)) b.vel.y = 8;
+				this.animateWalk(dt, 0.5);
+				this.updateVisual(dt, ctx, mX, mZ, dist, this.angry > 0);
+				return;
+			}
+		}
+
+		// --- squid: swims in water, flops on land ---
+		if (this.def.aquatic) {
+			this.wanderTimer -= dt;
+			if (this.wanderTimer <= 0 || !this.wander) {
+				this.wanderTimer = 2 + Math.random() * 3;
+				const a = Math.random() * Math.PI * 2;
+				this.wander = { x: b.pos.x + Math.cos(a) * 6, y: b.pos.y + (Math.random() - 0.5) * 3, z: b.pos.z + Math.sin(a) * 6 };
+			}
+			if (b.inWater) {
+				const tdx = this.wander.x - b.pos.x, tdy = this.wander.y - b.pos.y, tdz = this.wander.z - b.pos.z;
+				const l = Math.hypot(tdx, tdy, tdz) || 1;
+				b.vel.x += (tdx / l * 1.4 - b.vel.x) * Math.min(1, 3 * dt);
+				b.vel.y += (tdy / l * 1.1 - b.vel.y) * Math.min(1, 3 * dt);
+				b.vel.z += (tdz / l * 1.4 - b.vel.z) * Math.min(1, 3 * dt);
+				b.vel.y += Math.sin(performance.now() / 600) * 0.4 * dt;
+			} else {
+				// flop helplessly on land
+				b.vel.y -= 20 * dt;
+				b.vel.x *= 0.98; b.vel.z *= 0.98;
+				if (b.onGround && Math.random() < dt * 2) { b.vel.y = 3.5; b.vel.x += (Math.random() - 0.5) * 2; b.vel.z += (Math.random() - 0.5) * 2; }
+			}
+			b.onGround = false;
+			b.move(dt);
+			this.animateWalk(dt, 0.3);
+			this.updateVisual(dt, ctx, b.vel.x, b.vel.z, dist, false);
+			return;
 		}
 
 		let moveX = 0, moveZ = 0, speed = this.def.speed;
@@ -505,8 +625,15 @@ class Mob {
 		}
 
 		// visuals
+		this.animateWalk(dt, 1);
+		this.updateVisual(dt, ctx, moveX, moveZ, dist, isAggro);
+	}
+
+	/** Leg swing + wing flap, scaled by movement speed. */
+	animateWalk(dt, scale) {
+		const b = this.body;
 		this.walkPhase += dt * Math.hypot(b.vel.x, b.vel.z) * 6;
-		const swing = Math.sin(this.walkPhase) * 0.6;
+		const swing = Math.sin(this.walkPhase) * 0.6 * (scale || 1);
 		if (this.parts.legs) {
 			for (let i = 0; i < this.parts.legs.length; i++) {
 				this.parts.legs[i].rotation.x = (i % 2 === 0 ? swing : -swing);
@@ -517,9 +644,66 @@ class Mob {
 			this.parts.wings[0].rotation.z = -flap;
 			this.parts.wings[1].rotation.z = flap;
 		}
+	}
+
+	/** Enderman-style teleport near the player (attack range). */
+	teleportNear(player) {
+		const b = this.body;
+		this.teleportFx(b.pos.x, b.pos.y + 1, b.pos.z);
+		for (let attempt = 0; attempt < 8; attempt++) {
+			const a = Math.random() * Math.PI * 2;
+			const d = 2 + Math.random() * 3;
+			const x = Math.floor(player.pos.x + Math.cos(a) * d);
+			const z = Math.floor(player.pos.z + Math.sin(a) * d);
+			const y = this.world.getBlock(x, Math.floor(player.pos.y) + 1, z) === 0
+				&& this.world.getBlock(x, Math.floor(player.pos.y) + 2, z) === 0
+				&& isSolid(this.world.getBlock(x, Math.floor(player.pos.y), z))
+				? Math.floor(player.pos.y) + 0.01 : null;
+			if (y !== null) {
+				b.pos.x = x + 0.5; b.pos.y = y; b.pos.z = z + 0.5;
+				b.vel = { x: 0, y: 0, z: 0 };
+				this.teleportFx(x + 0.5, y + 1, z + 0.5);
+				Sfx.play('teleport', 0.7);
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Teleport far away from the player (de-aggro). */
+	teleportAway(player) {
+		const b = this.body;
+		this.teleportFx(b.pos.x, b.pos.y + 1, b.pos.z);
+		for (let attempt = 0; attempt < 10; attempt++) {
+			const a = Math.random() * Math.PI * 2;
+			const d = 14 + Math.random() * 10;
+			const x = Math.floor(player.pos.x + Math.cos(a) * d);
+			const z = Math.floor(player.pos.z + Math.sin(a) * d);
+			for (let y = Math.min(this.world.gen.heightAt(x, z) + 3, WORLD_H - 3); y > 2; y--) {
+				if (isSolid(this.world.getBlock(x, y, z)) && this.world.getBlock(x, y + 1, z) === 0 && this.world.getBlock(x, y + 2, z) === 0) {
+					b.pos.x = x + 0.5; b.pos.y = y + 1; b.pos.z = z + 0.5;
+					b.vel = { x: 0, y: 0, z: 0 };
+					this.teleportFx(x + 0.5, y + 2, z + 0.5);
+					Sfx.play('teleport', 0.5);
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	teleportFx(x, y, z) {
+		if (this.onFx) this.onFx(x, y, z, [170, 90, 255]);
+	}
+
+	/** Body position, facing, squish, hurt flash and light tinting. */
+	updateVisual(dt, ctx, moveX, moveZ, dist, isAggro) {
+		const b = this.body;
+		const player = ctx.player;
+		const dx = player.pos.x - b.pos.x, dz = player.pos.z - b.pos.z;
 		// orientation
 		let faceX = moveX, faceZ = moveZ;
-		if (this.def.passive === false || this.tamed || this.angry > 0) { if (dist < 10 && (isAggro || this.tamed)) { faceX = dx; faceZ = dz; } }
+		if (this.def.passive === false || this.tamed || this.angry > 0) { if (dist < 10 && (isAggro || this.tamed || this.angry > 0)) { faceX = dx; faceZ = dz; } }
 		if (Math.hypot(faceX, faceZ) > 0.1) {
 			const yaw = Math.atan2(-faceX, -faceZ);
 			let cur = this.group.rotation.y;
@@ -573,6 +757,7 @@ class MobManager {
 	spawn(type, x, y, z, opts) {
 		const m = new Mob(type, this.world, x, y, z, opts);
 		m.onDrop = (px, py, pz, stack) => this.drops.spawn(px, py, pz, stack);
+		m.onFx = (px, py, pz, rgb) => this.effects.burst(px, py, pz, rgb, 14, 2, 2, { g: -1, life: 0.7 });
 		this.mobs.push(m);
 		this.group.add(m.group);
 		return m;
@@ -635,22 +820,30 @@ class MobManager {
 				const roll = rnd.next();
 				let type;
 				if (deep && roll < 0.3) type = 'slime';
-				else if (roll < 0.4) type = 'zombie';
-				else if (roll < 0.7) type = 'zombie';
-				else if (roll < 0.85) type = 'skeleton';
-				else if (roll < 0.95) type = 'spider';
+				else if (roll < 0.04) type = 'enderman';
+				else if (roll < 0.44) type = 'zombie';
+				else if (roll < 0.72) type = 'zombie';
+				else if (roll < 0.87) type = 'skeleton';
+				else if (roll < 0.96) type = 'spider';
 				else type = 'creeper';
 				this.spawn(type, x + 0.5, y, z + 0.5);
 				hostiles++;
 			}
 		}
-		// passive spawns (day, grass)
+		// passive spawns (day, grass) + squids in ocean water
 		if (!night && passives < 14) {
 			for (let attempt = 0; attempt < 3 && passives < 14; attempt++) {
 				const ang = rnd.next() * Math.PI * 2;
 				const dist = 20 + rnd.next() * 28;
 				const x = px + Math.round(Math.cos(ang) * dist);
 				const z = pz + Math.round(Math.sin(ang) * dist);
+				// squid: spawn in ocean water columns
+				if (this.world.gen.biomeAt(x, z) === 'ocean' && this.world.getBlock(x, SEA - 2, z) === blkId('water')) {
+					let squids = 0;
+					for (const m of this.mobs) if (m.type === 'squid') squids++;
+					if (squids < 8) { this.spawn('squid', x + 0.5, SEA - 2.2, z + 0.5); passives++; }
+					continue;
+				}
 				const y = this.surfaceAt(x, z);
 				if (y === null) continue;
 				const below = this.world.getBlock(x, y - 1, z);

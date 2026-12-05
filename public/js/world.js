@@ -110,6 +110,7 @@ class World {
 		this.rng = new RNG(this.seed ^ 0x5eed);
 		this.time = 0.3;                 // day fraction [0..1)
 		this.day = 1;                     // day counter (survived days)
+		this.weather = { type: 'clear', timer: 90 + Math.random() * 180, intensity: 0 };
 		this.renderDist = 6;
 		this.meshBudget = 2;
 		this.genBudget = 2;
@@ -501,6 +502,15 @@ class World {
 					if (def.shape === 'slab') {
 						const top = meta && meta.half === 'top';
 						bb = [x, y + (top ? 0.5 : 0), z, x + 1, y + (top ? 1 : 0.5), z + 1];
+					} else if (def.shape === 'stairs') {
+						// two collision boxes: base + the raised half (toward facing)
+						const f = (meta && meta.facing) || 0;
+						boxes.push([x, y, z, x + 1, y + 0.5, z + 1]);
+						if (f === 0) boxes.push([x, y + 0.5, z + 0.5, x + 1, y + 1, z + 1]);
+						else if (f === 1) boxes.push([x + 0.5, y + 0.5, z, x + 1, y + 1, z + 1]);
+						else if (f === 2) boxes.push([x, y + 0.5, z, x + 1, y + 1, z + 0.5]);
+						else boxes.push([x, y + 0.5, z, x + 0.5, y + 1, z + 1]);
+						bb = null;
 					} else if (def.shape === 'trapdoor') {
 						if (meta && meta.open) {
 							const f = (meta && meta.facing) || 0;
@@ -704,6 +714,25 @@ class World {
 		this.tickFalling(dt);
 		this.tickScheduled(player);
 		this.tickSpawners(dt, player);
+		this.tickWeather(dt);
+	}
+
+	/** Weather cycle: clear -> rain/storm -> clear. Intensity ramps smoothly. */
+	tickWeather(dt) {
+		const w = this.weather;
+		w.timer -= dt;
+		if (w.timer <= 0) {
+			if (w.type === 'clear') {
+				w.type = Math.random() < 0.28 ? 'storm' : 'rain';
+				w.timer = 40 + Math.random() * 90;
+				if (this.onWeatherStart) this.onWeatherStart(w.type);
+			} else {
+				w.type = 'clear';
+				w.timer = 150 + Math.random() * 300;
+			}
+		}
+		const target = w.type === 'clear' ? 0 : (w.type === 'storm' ? 1 : 0.65);
+		w.intensity += (target - w.intensity) * Math.min(1, dt * 0.35);
 	}
 
 	tickFurnaces(dt) {

@@ -76,6 +76,9 @@ regBlock({ name: 'fence', label: 'Oak Fence', tiles: { all: 'planks' }, shape: '
 regBlock({ name: 'slab_wood', label: 'Oak Slab', tiles: { all: 'planks' }, shape: 'slab', opaque: false, tool: 'axe', hardness: 2.0, mat: 'wood' });
 regBlock({ name: 'slab_stone', label: 'Stone Slab', tiles: { all: 'stone' }, shape: 'slab', opaque: false, tool: 'pickaxe', hardness: 2.0, minTier: 0 });
 regBlock({ name: 'slab_cobble', label: 'Cobblestone Slab', tiles: { all: 'cobble' }, shape: 'slab', opaque: false, tool: 'pickaxe', hardness: 2.0, minTier: 0 });
+regBlock({ name: 'stairs_wood', label: 'Oak Stairs', tiles: { all: 'planks' }, shape: 'stairs', opaque: false, tool: 'axe', hardness: 2.0, mat: 'wood' });
+regBlock({ name: 'stairs_cobble', label: 'Cobblestone Stairs', tiles: { all: 'cobble' }, shape: 'stairs', opaque: false, tool: 'pickaxe', hardness: 2.0, minTier: 0 });
+regBlock({ name: 'stairs_stone', label: 'Stone Brick Stairs', tiles: { all: 'stonebricks' }, shape: 'stairs', opaque: false, tool: 'pickaxe', hardness: 1.5, minTier: 0 });
 regBlock({ name: 'door', label: 'Oak Door', tiles: { top: 'door_top', bottom: 'door_bottom', side: 'door_side' }, shape: 'door', opaque: false, solid: false, tool: 'axe', hardness: 3.0, mat: 'wood', interact: 'door', entity: true, support: 'below' });
 regBlock({ name: 'door_top', label: 'Oak Door', tiles: { top: 'door_top', bottom: 'door_bottom', side: 'door_side' }, shape: 'door', opaque: false, solid: false, tool: 'axe', hardness: 3.0, mat: 'wood', dropSelf: false, support: 'above' });
 regBlock({ name: 'trapdoor', label: 'Oak Trapdoor', tiles: { all: 'trapdoor' }, shape: 'trapdoor', opaque: false, solid: false, tool: 'axe', hardness: 3.0, mat: 'wood', interact: 'trapdoor', entity: true });

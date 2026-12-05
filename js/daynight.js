@@ -3,6 +3,8 @@
 
 const DAY_LENGTH = 1200;   // seconds per full cycle (20 min, like Minecraft)
 
+const WASH = new THREE.Color(0.92, 0.95, 1.0);   // lightning wash color
+
 /** Soft radial glow texture for sun/moon halos. */
 function makeGlowTexture(r, g, b) {
 	const cv = document.createElement('canvas');
@@ -81,7 +83,7 @@ class DayNight {
 		this.moonGlow.scale.set(90, 90, 1);
 		this.group.add(this.sunGlow, this.moonGlow);
 
-		// stars
+		// stars + a faint milky-way band
 		const starGeo = new THREE.BufferGeometry();
 		const starPos = [];
 		for (let i = 0; i < 420; i++) {
@@ -92,6 +94,20 @@ class DayNight {
 		starGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(starPos), 3));
 		this.stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 1.8, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, fog: false }));
 		this.group.add(this.stars);
+		const bandN = new THREE.Vector3(0.42, 0.65, 0.62).normalize();
+		const bandGeo = new THREE.BufferGeometry();
+		const bandPos = [];
+		for (let i = 0; i < 400; i++) {
+			const t = Math.random() * Math.PI * 2, u = Math.random() * 2 - 1;
+			const r = Math.sqrt(1 - u * u);
+			const p = new THREE.Vector3(Math.cos(t) * r, u, Math.sin(t) * r);
+			if (Math.abs(p.dot(bandN)) > 0.22) continue;   // only near the band plane
+			bandPos.push(p.x * 445, Math.abs(p.y) * 400 + 12, p.z * 445);
+		}
+		bandGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(bandPos), 3));
+		this.milkyWay = new THREE.Points(bandGeo, new THREE.PointsMaterial({ color: 0xbcc8ff, size: 1.1, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, fog: false }));
+		this.group.add(this.milkyWay);
+		this.flash = 0;   // lightning brightness 0..1
 
 		// clouds: two layers for parallax depth
 		this.clouds = new THREE.Mesh(
@@ -136,21 +152,27 @@ class DayNight {
 
 	update(dt, world, playerPos) {
 		this.time = world.time;
-		const f = this.dayLight();
+		const weather = world.weather || { intensity: 0 };
+		const wf = 1 - (weather.intensity || 0) * 0.38;   // rain darkens the world
+		this.flash = Math.max(0, (this.flash || 0) - dt * 2.2);
+		const fl = this.flash;
+		let f = this.dayLight() * wf;
 		this.dayFactor = f;
 		// uDay: how much skylight contributes (night has moonlight ~0.13)
-		this.u.uDay.value = 0.13 + 0.87 * f;
+		// lightning briefly floods the world with light
+		this.u.uDay.value = Math.min(1.4, (0.13 + 0.87 * f) + fl * 0.9);
 
-		// sky dome colors
-		this._c1.copy(this._topNight).lerp(this._topDay, f);
-		this._c2.copy(this._horNight).lerp(this._horDay, f);
+		// sky dome colors (lightning washes them out)
+		this._c1.copy(this._topNight).lerp(this._topDay, f).lerp(WASH, fl * 0.7);
+		this._c2.copy(this._horNight).lerp(this._horDay, f).lerp(WASH, fl * 0.8);
 		const duskAmt = Math.max(0, 1 - Math.abs(f - 0.5) * 2.4);
 		const su = this.skyMat.uniforms;
 		su.uTop.value.copy(this._c1);
 		su.uHorizon.value.copy(this._c2);
 		su.uTint.value.copy(this._duskTint);
 		su.uGlow.value = duskAmt * 0.85;
-		this.stars.material.opacity = Math.max(0, 1 - f * 2.2) * (0.75 + 0.25 * Math.sin(performance.now() / 700));
+		this.stars.material.opacity = Math.max(0, 1 - f * 2.2) * (0.75 + 0.25 * Math.sin(performance.now() / 700)) * wf;
+		this.milkyWay.material.opacity = Math.max(0, 1 - f * 2.2) * 0.5 * wf;
 
 		// sun / moon position: angle = (time - 0.25) * 2π so noon at t=0.25
 		const ang = (this.time - 0.25) * Math.PI * 2;

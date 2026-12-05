@@ -943,6 +943,70 @@ const UI = {
 	debugText(txt) { this.els.debug.innerHTML = txt; },
 	setDebugVisible(v) { this.els.debug.style.display = v ? 'block' : 'none'; },
 	setDayHud(text) { if (this.els.dayHud) this.els.dayHud.textContent = text; },
+
+	/* ================================================================ minimap */
+	minimapVisible: false,
+
+	toggleMinimap() {
+		this.minimapVisible = !this.minimapVisible;
+		const el = document.getElementById('minimap');
+		el.style.display = this.minimapVisible ? 'block' : 'none';
+	},
+
+	updateMinimap(game) {
+		if (!this.minimapVisible) return;
+		const el = document.getElementById('minimap');
+		const ctx = el.getContext('2d');
+		const w = el.width, h = el.height;
+		const p = game.player.pos;
+		const gen = game.world.gen;
+		const R = 55;   // blocks visible from center
+		const img = ctx.createImageData(w, h);
+		const data = img.data;
+		for (let py = 0; py < h; py += 2) {
+			for (let px = 0; px < w; px += 2) {
+				const bx = Math.floor(p.x + (px - w / 2) / (w / 2) * R);
+				const bz = Math.floor(p.z + (py - h / 2) / (h / 2) * R);
+				const hgt = gen.heightAt(bx, bz);
+				const biome = gen.biomeAt(bx, bz);
+				let r, g, b;
+				if (hgt < SEA) {   // water, darker with depth
+					const d = Math.min(1, (SEA - hgt) / 10);
+					r = 40 - 20 * d; g = 90 - 45 * d; b = 180 - 80 * d;
+				} else if (biome === 'desert' || biome === 'beach') { r = 218; g = 203; b = 150; }
+				else if (biome === 'snowy' || (biome === 'mountains' && hgt > 54)) { r = 235; g = 240; b = 246; }
+				else if (biome === 'mountains' && hgt > 48) { r = 130; g = 130; b = 132; }
+				else if (biome === 'ocean') { r = 100; g = 110; b = 90; }
+				else { r = 96; g = 158; b = 60; }   // grass
+				// height shading
+				const sh = 0.75 + Math.min(1, hgt / 48) * 0.35;
+				r = Math.min(255, r * sh); g = Math.min(255, g * sh); b = Math.min(255, b * sh);
+				// fill the 2x2 pixel block
+				for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
+					const i = ((py + dy) * w + (px + dx)) * 4;
+					data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 235;
+				}
+			}
+		}
+		ctx.putImageData(img, 0, 0);
+		// player arrow
+		ctx.save();
+		ctx.translate(w / 2, h / 2);
+		ctx.rotate(-game.player.yaw);
+		ctx.fillStyle = '#ffffff';
+		ctx.strokeStyle = '#101418';
+		ctx.lineWidth = 2;
+		ctx.beginPath();
+		ctx.moveTo(0, -7); ctx.lineTo(5, 6); ctx.lineTo(0, 3); ctx.lineTo(-5, 6);
+		ctx.closePath();
+		ctx.fill(); ctx.stroke();
+		ctx.restore();
+		// north indicator
+		ctx.fillStyle = 'rgba(255,255,255,0.9)';
+		ctx.font = 'bold 11px monospace';
+		ctx.textAlign = 'center';
+		ctx.fillText('N', w / 2, 12);
+	},
 	flashDamage() {
 		this.els.vignette.style.opacity = '0.55';
 		setTimeout(() => { this.els.vignette.style.opacity = '0'; }, 180);
