@@ -529,6 +529,18 @@ const UI = {
 
 		const wrap = document.createElement('div');
 		wrap.className = 'invLayout';
+		// in creative mode, offer a shortcut to the full item palette
+		if (player.isCreative() && !table) {
+			const crBtn = document.createElement('button');
+			crBtn.textContent = '⤳ Creative';
+			crBtn.className = 'switchBtn';
+			crBtn.onclick = () => {
+				UI.close();
+				UI.buildCreativeScreen(player);
+				UI.show('creative');
+			};
+			wrap.appendChild(crBtn);
+		}
 		// top row: armor + craft grid
 		const top = document.createElement('div');
 		top.className = 'invTop';
@@ -815,10 +827,26 @@ const UI = {
 		panel.className = 'panel';
 		this.els.creative.innerHTML = '';
 		this.els.creative.appendChild(panel);
-		const title = document.createElement('div');
+
+		// header: title + a button to the survival inventory (armor, crafting)
+		const head = document.createElement('div');
+		head.className = 'creativeHead';
+		const title = document.createElement('span');
 		title.className = 'panelTitle';
 		title.textContent = 'Creative Inventory';
-		panel.appendChild(title);
+		title.style.display = 'inline-block';
+		title.style.margin = '0';
+		const invBtn = document.createElement('button');
+		invBtn.textContent = 'Inventory ⤳';
+		invBtn.className = 'switchBtn';
+		invBtn.onclick = () => {
+			UI.close();
+			UI.buildInventoryScreen(player, false);
+			UI.show('inv');
+		};
+		head.append(title, invBtn);
+		panel.appendChild(head);
+
 		const search = document.createElement('input');
 		search.type = 'text';
 		search.placeholder = 'Search items...';
@@ -830,6 +858,15 @@ const UI = {
 		grid.className = 'creativeGrid';
 		grid.id = 'creativeGrid';
 		panel.appendChild(grid);
+
+		// the full player inventory below the palette: everything in one place
+		const main = document.createElement('div');
+		main.className = 'invGrid';
+		for (let i = 9; i < 36; i++) {
+			const idx = i;
+			main.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), {}));
+		}
+		panel.appendChild(main);
 		const hb = document.createElement('div');
 		hb.className = 'invGrid hotrow';
 		for (let i = 0; i < 9; i++) {

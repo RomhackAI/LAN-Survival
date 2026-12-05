@@ -164,6 +164,8 @@ textarea { width: 100%; resize: none; }
 .searchBox { width: 100%; margin-bottom: 8px; }
 .creativeGrid { display: grid; grid-template-columns: repeat(12, 46px); gap: 2px; max-height: 330px; overflow-y: auto; padding-right: 4px; }
 .creativeSlot { cursor: pointer; }
+.creativeHead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.switchBtn { font-size: 12px; padding: 4px 10px; margin: 0 0 6px 0; }
 
 /* cursor item & tooltip */
 #cursorItem { position: fixed; z-index: 60; pointer-events: none; display: none; }

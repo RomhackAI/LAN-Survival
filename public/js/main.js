@@ -94,7 +94,15 @@ class Game {
 			}
 			if (this.player && this.player.dead) return;
 			switch (e.code) {
-				case 'KeyE': case 'KeyI': UI.buildInventoryScreen(this.player, false); UI.show('inv'); break;
+				case 'KeyE': case 'KeyI':
+					if (this.player.isCreative()) {
+						UI.buildCreativeScreen(this.player);
+						UI.show('creative');
+					} else {
+						UI.buildInventoryScreen(this.player, false);
+						UI.show('inv');
+					}
+					break;
 				case 'Escape': this.setPaused(true); break;
 				case 'KeyQ': this.dropHeld(); break;
 				case 'KeyF': this.cameraMode = (this.cameraMode + 1) % 2; break;
