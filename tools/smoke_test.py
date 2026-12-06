@@ -5,6 +5,7 @@ Serves the game directory, loads the page, starts a world programmatically,
 and reports console errors + a screenshot + basic world stats.
 
 Usage: python3 tools/smoke_test.py [--time=20] [--shot=/tmp/shot.png] [--mode=survival]
+                                   [--page=websurvival.html]   (test the single-file build instead)
 """
 import http.server
 import os
@@ -56,6 +57,7 @@ def main():
     total_time = float(args.get("time", 18))
     shot = args.get("shot", "/tmp/websurvival_smoke.png")
     mode = args.get("mode", "survival")
+    page = args.get("page", "")   # e.g. --page=websurvival.html to test the single-file build
 
     threading.Thread(target=serve, daemon=True).start()
     time.sleep(0.4)
@@ -63,7 +65,7 @@ def main():
     driver = make_driver()
     errors = []
     try:
-        run_checks(driver, errors, total_time, shot, mode)
+        run_checks(driver, errors, total_time, shot, mode, page)
     finally:
         js_errors = []
         try:
@@ -88,8 +90,8 @@ def main():
     sys.exit(0)
 
 
-def run_checks(driver, errors, total_time, shot, mode):
-    driver.get(f"http://127.0.0.1:{PORT}/")
+def run_checks(driver, errors, total_time, shot, mode, page=""):
+    driver.get(f"http://127.0.0.1:{PORT}/{page}")
     time.sleep(2.0)
 
     def check(expr, desc):
@@ -171,6 +173,31 @@ def run_checks(driver, errors, total_time, shot, mode):
     check("game.world.getSky(Math.floor(game.player.pos.x), Math.floor(game.player.pos.y)+1, Math.floor(game.player.pos.z)) > 0", "skylight at spawn")
     check("game.mobs.mobs.length >= 2", "animals spawned")
     check("game.drops.drops !== undefined", "drops manager ready")
+    # a chunk shader that fails to compile draws nothing and raises no error: the water
+    # shader was broken that way for a long time (every lake and ocean was invisible)
+    check("""(function(){
+        const bad = [];
+        for (const [name, m] of Object.entries(Mesher.mats())) {
+            const prog = game.renderer.properties.get(m).currentProgram;
+            if (!prog || (prog.diagnostics && prog.diagnostics.runnable === false)) bad.push(name);
+        }
+        return bad.length === 0 ? true : 'broken: ' + bad.join(',');
+    })()""", "the water, lava, opaque and cutout shaders all compiled")
+    js_val = driver.execute_script("""return (function(){
+        let deep = 0, stoneLow = 0, lava = 0;
+        for (const [, c] of game.world.chunks) {
+            if (!c.generated) continue;
+            for (let y = 1; y <= 12; y++) for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
+                const id = c.blocks[(y * 16 + lz) * 16 + lx];
+                if (id === blkId('deepslate')) deep++;
+                else if (id === blkId('stone') && y <= 4) stoneLow++;
+                else if (id === blkId('lava')) lava++;
+            }
+        }
+        return { deep, stoneLow, lava };
+    })()""")
+    print("    deepslate layer:", js_val)
+    check(f"({js_val['deep']} > 1000 && {js_val['stoneLow']} === 0 && {js_val['lava']} > 0)", "deepslate with lava floods the deepest caves, and no plain stone is left at the very bottom")
 
     # simulate movement + a screen
     driver.execute_script("""

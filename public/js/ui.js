@@ -1100,6 +1100,8 @@ const UI = {
 		setTimeout(() => { this.els.vignette.style.opacity = '0'; }, 180);
 	},
 	setUnderwater(v) { this.els.waterOverlay.style.opacity = v ? '0.35' : '0'; },
+	setInLava(v) { document.getElementById('lavaOverlay').style.opacity = v ? '1' : '0'; },
+	setOnFire(v) { document.getElementById('fireOverlay').classList.toggle('on', !!v); },
 	showLoading(v, text) {
 		this.els.loading.classList.toggle('hidden', !v);
 		if (text) this.els.loadText.textContent = text;

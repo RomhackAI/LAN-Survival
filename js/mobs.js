@@ -18,6 +18,28 @@ function mkEyes(parent, y, z, dx, color) {
 }
 
 /* ------------------------------------------------------------------ defs */
+/** Boxy spider: `coat` is the body colour, `eye` the colour of its four eyes. */
+function spiderModel(coat, head, eye) {
+	return (g) => {
+		const body = mkPart(g, 0.8, 0.42, 0.8, coat, 0, 0.5, 0.15);
+		const hd = mkPart(g, 0.44, 0.36, 0.4, head, 0, 0.48, -0.5);
+		mkPart(hd, 0.1, 0.07, 0.04, eye, -0.1, 0.05, -0.2);
+		mkPart(hd, 0.1, 0.07, 0.04, eye, 0.1, 0.05, -0.2);
+		mkPart(hd, 0.07, 0.05, 0.04, eye, -0.17, -0.02, -0.2);
+		mkPart(hd, 0.07, 0.05, 0.04, eye, 0.17, -0.02, -0.2);
+		const legs = [];
+		for (let i = 0; i < 4; i++) {
+			const z = -0.25 + i * 0.2;
+			const l1 = mkPart(g, 0.55, 0.08, 0.08, coat, -0.5, 0.55, z);
+			l1.rotation.z = 0.5;
+			const l2 = mkPart(g, 0.55, 0.08, 0.08, coat, 0.5, 0.55, z);
+			l2.rotation.z = -0.5;
+			legs.push(l1, l2);
+		}
+		return { legs, head: hd, body };
+	};
+}
+
 const MOB_DEFS = {
 	pig: {
 		hp: 10, speed: 1.6, w: 0.45, h: 0.9, passive: true, sound: 'pig', aggro: 0,
@@ -163,24 +185,13 @@ const MOB_DEFS = {
 	spider: {
 		hp: 16, speed: 2.7, w: 0.65, h: 0.85, passive: false, aggro: 14, damage: 2, neutralDay: true, sound: 'spider',
 		drops: [{ id: 'string', mn: 0, mx: 2 }],
-		build(g) {
-			const body = mkPart(g, 0.8, 0.42, 0.8, 0x28221e, 0, 0.5, 0.15);
-			const head = mkPart(g, 0.44, 0.36, 0.4, 0x322a24, 0, 0.48, -0.5);
-			mkPart(head, 0.1, 0.07, 0.04, 0xc03030, -0.1, 0.05, -0.2);
-			mkPart(head, 0.1, 0.07, 0.04, 0xc03030, 0.1, 0.05, -0.2);
-			mkPart(head, 0.07, 0.05, 0.04, 0xe04040, -0.17, -0.02, -0.2);
-			mkPart(head, 0.07, 0.05, 0.04, 0xe04040, 0.17, -0.02, -0.2);
-			const legs = [];
-			for (let i = 0; i < 4; i++) {
-				const z = -0.25 + i * 0.2;
-				const l1 = mkPart(g, 0.55, 0.08, 0.08, 0x28221e, -0.5, 0.55, z);
-				l1.rotation.z = 0.5;
-				const l2 = mkPart(g, 0.55, 0.08, 0.08, 0x28221e, 0.5, 0.55, z);
-				l2.rotation.z = -0.5;
-				legs.push(l1, l2);
-			}
-			return { legs, head, body };
-		},
+		build: spiderModel(0x28221e, 0x322a24, 0xc03030),
+	},
+	// cave spiders: small, always hostile, and their bite is poisonous - but they do not burn in the sun
+	cave_spider: {
+		hp: 12, speed: 3.0, w: 0.42, h: 0.6, passive: false, aggro: 15, damage: 1, poison: 5, webWalker: true, scale: 0.6, sound: 'spider',
+		drops: [{ id: 'string', mn: 0, mx: 2 }], dropsRare: [{ id: 'spider_eye', chance: 0.5 }],
+		build: spiderModel(0x1c2a3c, 0x243650, 0xe05010),
 	},
 	creeper: {
 		hp: 20, speed: 1.9, w: 0.3, h: 1.7, passive: false, aggro: 16, explodes: true,
@@ -261,6 +272,34 @@ const MOB_DEFS = {
 			return { legs, head, body, arms };
 		},
 	},
+	// pillagers guard their outpost with crossbows; they never burn in daylight and
+	// shoot villagers on sight
+	pillager: {
+		hp: 24, speed: 2.5, w: 0.3, h: 1.95, passive: false, aggro: 22, ranged: true, hatesVillagers: true, patrol: 26,
+		shootCd: 2.6, arrowSpeed: 26, arrowDmg: 4, want: 11, sound: 'pillager',
+		drops: [{ id: 'arrow', mn: 0, mx: 2 }], dropsRare: [{ id: 'crossbow', chance: 0.08 }, { id: 'emerald', chance: 0.06 }],
+		build(g) {
+			const skin = 0xc4b4a4, coat = 0x6a6e66;   // pale grey skin, a grey-green coat
+			const legs = [];
+			for (const x of [-0.13, 0.13]) legs.push(mkPart(g, 0.24, 0.75, 0.24, 0x6b6058, x, 0.75, 0, true));
+			const body = mkPart(g, 0.55, 0.75, 0.3, coat, 0, 1.12, 0);
+			// both arms held out, leveling a crossbow
+			const arms = [];
+			for (const x of [-0.4, 0.4]) {
+				const a = mkPart(g, 0.22, 0.7, 0.22, coat, x, 1.42, 0, true);
+				a.rotation.x = -Math.PI / 2.1;
+				arms.push(a);
+			}
+			mkPart(g, 0.5, 0.08, 0.1, 0x7a5a34, 0, 1.42, -0.6);                 // the crossbow's stock
+			mkPart(g, 0.08, 0.4, 0.08, 0x9a9aa0, 0, 1.42, -0.62);              // ... and its steel limb
+			const head = mkPart(g, 0.5, 0.5, 0.5, skin, 0, 1.75, 0);
+			mkPart(head, 0.36, 0.07, 0.05, 0x2e2620, 0, 0.1, -0.24);           // one thick, angry eyebrow
+			mkPart(head, 0.1, 0.06, 0.04, 0x1c1c22, -0.12, 0.01, -0.24);
+			mkPart(head, 0.1, 0.06, 0.04, 0x1c1c22, 0.12, 0.01, -0.24);
+			mkPart(head, 0.12, 0.2, 0.12, 0xa08f80, 0, -0.05, -0.27);          // the long nose
+			return { legs, head, body, arms };
+		},
+	},
 };
 
 /** What each villager profession buys and sells: [give id, give count, get id, get count]. */
@@ -310,7 +349,9 @@ class Mob {
 		this.flightTarget = null;
 		this.targetMob = null;
 		this.lastSound = Math.random() * 8;
-		this.home = null;             // villagers: the centre of their village
+		this.home = null;             // villagers: the centre of their village; guards: their post
+		this.captiveOf = null;        // a villager held in a structure's cell or cage
+		if (this.def.scale) this.group.scale.setScalar(this.def.scale);
 		if (type === 'villager') {
 			// the robe shows the profession: straw-gold farmer, white librarian, ...
 			this.profession = opts.profession && VILLAGER_ROBES[opts.profession] ? opts.profession : 'none';
@@ -487,6 +528,9 @@ class Mob {
 		let moveX = 0, moveZ = 0, speed = this.def.speed;
 		const hostileToPlayer = !this.def.passive && (this.angry > 0 || !this.def.neutralDay || dayF < 0.5) && !player.isCreative() && !player.dead;
 		const isAggro = (this.def.aggro > 0 && dist < this.def.aggro && Math.abs(dy) < 8) || this.angry > 0;
+		// mobs bound to a place (guards, captives) do not chase anyone beyond its radius
+		const homeDist = this.home ? Math.hypot(this.home.x - b.pos.x, this.home.z - b.pos.z) : 0;
+		const farFromHome = !!this.home && homeDist > (this.def.patrol || 12);
 
 		if (this.def.flies) {
 			// bat: flappy random flight
@@ -603,37 +647,68 @@ class Mob {
 				}
 			} else this.fuse = 0;
 		} else if (this.def.ranged) {
-			// skeleton: keep range and shoot
-			if (isAggro && hostileToPlayer) {
-				const want = 9;
-				if (dist > want + 2) { moveX = dx / dist; moveZ = dz / dist; }
-				else if (dist < want - 3) { moveX = -dx / dist; moveZ = -dz / dist; }
-				if (this.attackCd <= 0 && dist < 15) {
-					this.attackCd = 2.2;
+			// archers (skeletons, pillagers) keep their range and shoot
+			const want = this.def.want || 9;
+			let target = null;
+			if (isAggro && hostileToPlayer && !farFromHome) target = p;
+			else if (this.def.hatesVillagers && !farFromHome) {
+				// pillagers also take shots at villagers who wander too close
+				for (const m of ctx.mobs.mobs) {
+					if (m.type !== 'villager' || m.dieT >= 0) continue;
+					if (Math.hypot(m.pos.x - b.pos.x, m.pos.z - b.pos.z) < 12) { target = m.pos; break; }
+				}
+			}
+			if (target) {
+				const tdx = target.x - b.pos.x, tdz = target.z - b.pos.z;
+				const td = Math.hypot(tdx, tdz) || 1;
+				if (td > want + 2) { moveX = tdx / td; moveZ = tdz / td; }
+				else if (td < want - 3) { moveX = -tdx / td; moveZ = -tdz / td; }
+				if (this.attackCd <= 0 && td < 16) {
+					this.attackCd = this.def.shootCd || 2.2;
 					const eye = { x: b.pos.x, y: b.pos.y + 1.6, z: b.pos.z };
-					const tx = p.x - eye.x, ty = (p.y + 1.2) - eye.y, tz = p.z - eye.z;
+					const tx = target.x - eye.x, ty = (target.y + 1.2) - eye.y, tz = target.z - eye.z;
 					const l = Math.hypot(tx, ty, tz) || 1;
 					const inacc = 0.08;
 					ctx.projectiles.spawnArrow(eye.x, eye.y, eye.z,
 						{ x: tx / l + (Math.random() - 0.5) * inacc, y: ty / l + 0.08 + (Math.random() - 0.5) * inacc, z: tz / l + (Math.random() - 0.5) * inacc },
-						22, 3, 'mob');
+						this.def.arrowSpeed || 22, this.def.arrowDmg || 3, 'mob', { shooter: this });
 					Sfx.play('bow', 0.8);
 				}
 			}
 		} else {
 			// melee hostile (zombie, spider at night)
-			if (isAggro && hostileToPlayer) {
+			if (isAggro && hostileToPlayer && !farFromHome) {
 				moveX = dx / dist; moveZ = dz / dist;
 				if (this.def.neutralDay) speed = this.def.speed;
 				if (dist < 1.5 && Math.abs(dy) < 2 && this.attackCd <= 0) {
 					this.attackCd = 1.1;
 					player.damage(this.def.damage || 2, 'mob');
-					player.body.vel.x += moveX * 5; player.body.vel.z += moveZ * 5; player.body.vel.y += 3;
+					if (this.def.poison) player.effects.poison = Math.max(player.effects.poison || 0, this.def.poison);
+					player.body.vel.x += moveX * 5; player.body.vel.z += moveZ * 5; player.body.vel.y = 3;
 				}
 				// spider lunge
 				if (this.def.neutralDay && dist < 3.5 && dist > 1.8 && b.onGround && Math.random() < dt * 2) {
 					b.vel.y = 6; b.vel.x = moveX * 5; b.vel.z = moveZ * 5;
 				}
+			}
+		}
+		// guards with nobody to shoot drift back to their post and patrol around it
+		if (this.home && !this.def.passive && !this.def.flies && !this.def.splits) {
+			if (farFromHome) {
+				moveX = (this.home.x - b.pos.x) / homeDist; moveZ = (this.home.z - b.pos.z) / homeDist;
+				speed = this.def.speed;
+				this.angry = 0;
+			} else if (!moveX && !moveZ && !isAggro) {
+				this.wanderTimer -= dt;
+				if (this.wanderTimer <= 0 || !this.wander) {
+					this.wanderTimer = 2 + Math.random() * 5;
+					const a = Math.random() * Math.PI * 2, r = 3 + Math.random() * 9;
+					this.wander = { x: this.home.x + Math.cos(a) * r, z: this.home.z + Math.sin(a) * r };
+				}
+				const wdx = this.wander.x - b.pos.x, wdz = this.wander.z - b.pos.z;
+				const wl = Math.hypot(wdx, wdz);
+				if (wl > 0.8) { moveX = wdx / wl; moveZ = wdz / wl; speed = this.def.speed * 0.5; }
+				else this.wander = null;
 			}
 		}
 
@@ -643,7 +718,7 @@ class Mob {
 		b.vel.x += (target.x - b.vel.x) * Math.min(1, accel * dt);
 		b.vel.z += (target.z - b.vel.z) * Math.min(1, accel * dt);
 		if (!this.def.flies) {
-			if (b.inWater) {
+			if (b.inWater || b.inLava) {
 				b.vel.y -= 5 * dt;
 				if (b.vel.y < -1.5) b.vel.y = -1.5;
 				b.vel.y = Math.min(b.vel.y + 10 * dt, 2.4);
@@ -652,11 +727,29 @@ class Mob {
 				if (this.def.slowFall && b.vel.y < -2) b.vel.y = -2;
 			}
 		}
+		// cobwebs hold anything that is not a cave spider
+		if (b.inWeb && !this.def.webWalker) { b.vel.x *= 0.12; b.vel.z *= 0.12; if (b.vel.y < -0.4) b.vel.y = -0.4; }
 		b.onGround = false;
 		const hit = b.move(dt);
 		// jump if blocked
 		if ((hit.x || hit.z) && b.onGround && (moveX !== 0 || moveZ !== 0) && !this.def.splits) b.vel.y = 8;
 		if (b.onLadder) b.vel.y = 2;
+
+		// lava sets mobs alight; the fire burns for a few seconds, and water puts it out
+		if (b.inLava) {
+			this.lavaT = (this.lavaT || 0) + dt;
+			this.fireT = 4;
+			if (this.lavaT > 0.5) { this.lavaT = 0; this.takeDamage(4, null, false); }
+		}
+		if (this.fireT > 0) {
+			if (b.inWater) this.fireT = 0;
+			else {
+				this.fireT -= dt;
+				if (Math.random() < dt * 8) effects.fireParticles(b.pos.x, b.pos.y + this.def.h * 0.6, b.pos.z);
+				this.burnTick = (this.burnTick || 0) + dt;
+				if (this.burnTick > 1) { this.burnTick = 0; this.takeDamage(1, null, false); }
+			}
+		}
 
 		// chicken lays eggs
 		if (this.def.laysEggs) {
@@ -850,6 +943,37 @@ class MobManager {
 			this.spawnTimer = 2;
 			this.trySpawns(player, dayNight);
 			this.populateVillages(player, this.world.rng);
+			this.populateStructures(player, this.world.rng);
+		}
+	}
+
+	/** Structures keep their population, the way villages do: outposts their guard of
+	    pillagers, igloos and outposts the villager held in their cell or cage. The
+	    captives and guards despawn with distance like every mob, and are replaced
+	    when the player comes back. */
+	populateStructures(player, rnd) {
+		for (const st of this.world.gen.structuresNear(player.pos.x, player.pos.z, 72)) {
+			if (st.type === 'pillager_outpost' && st.guardians) {
+				if (!this.world.readyAround(st.cx, st.cz)) continue;
+				let n = 0;
+				for (const m of this.mobs) if (m.type === 'pillager' && m.home && m.dieT < 0 && Math.hypot(m.home.x - st.cx, m.home.z - st.cz) < 40) n++;
+				let toSpawn = Math.min(2, st.guardians.target - n);
+				while (toSpawn > 0) {
+					const s = st.spawns[rnd.int(st.spawns.length)];
+					if (!this.world.readyAround(s.x, s.z)) break;
+					const m = this.spawn('pillager', s.x, s.y, s.z);
+					m.home = { x: st.cx, z: st.cz };
+					toSpawn--;
+				}
+			}
+			for (const spec of st.mobs || []) {
+				let held = false;
+				for (const m of this.mobs) if (m.captiveOf === st && m.dieT < 0) held = true;
+				if (held || !this.world.readyAround(spec.x, spec.z)) continue;
+				const m = this.spawn(spec.type, spec.x, spec.y, spec.z, spec.opts);
+				m.home = { x: st.cx, z: st.cz };
+				m.captiveOf = st;
+			}
 		}
 	}
 

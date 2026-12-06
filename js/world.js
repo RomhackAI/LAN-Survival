@@ -9,6 +9,7 @@ const cIdx = (lx, y, lz) => (y * CHUNK + lz) * CHUNK + lx;
 const DIRS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 /** facing index (0:+z, 1:+x, 2:-z, 3:-x) -> [dx, dz] */
 const FACING2 = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+const WATER_ID = blkId('water'), LAVA_ID = blkId('lava'), WEB_ID = blkId('cobweb'), LADDER_ID = blkId('ladder');
 
 /* ------------------------------------------------------------------ chunk */
 class Chunk {
@@ -18,7 +19,7 @@ class Chunk {
 		this.sky = new Uint8Array(CHUNK * WORLD_H * CHUNK);
 		this.light = new Uint8Array(CHUNK * WORLD_H * CHUNK);
 		this.generated = false; this.lit = false; this.meshed = false;
-		this.meshO = null; this.meshC = null; this.meshW = null;
+		this.meshO = null; this.meshC = null; this.meshW = null; this.meshF = null; this.meshL = null;
 	}
 }
 
@@ -31,6 +32,8 @@ class VoxelBody {
 		this.vel = { x: 0, y: 0, z: 0 };
 		this.onGround = false;
 		this.inWater = false; this.headInWater = false;
+		this.inLava = false; this.headInLava = false;
+		this.inWeb = false;
 		this.onLadder = false;
 		this.stepAccum = 0;
 	}
@@ -81,10 +84,22 @@ class VoxelBody {
 	/** Sample environmental state at this body's position. */
 	sample() {
 		const { x, y, z } = this.pos;
-		this.inWater = this.world.isWater(x, y + 0.2, z) || this.world.isWater(x, y + this.h * 0.6, z);
-		this.headInWater = this.world.isWater(x, y + this.h - 0.15, z);
-		const b = this.world.getBlock(Math.floor(x), Math.floor(y + 0.5), Math.floor(z));
-		this.onLadder = b === blkId('ladder');
+		const w = this.world, fx = Math.floor(x), fz = Math.floor(z);
+		const at = (yy) => w.getBlock(fx, Math.floor(yy), fz);
+		const low = at(y + 0.2), mid = at(y + this.h * 0.6);
+		this.inWater = low === WATER_ID || mid === WATER_ID;
+		this.inLava = low === LAVA_ID || mid === LAVA_ID;
+		this.headInWater = at(y + this.h - 0.15) === WATER_ID;
+		this.headInLava = at(y + this.h - 0.15) === LAVA_ID;
+		this.onLadder = at(y + 0.5) === LADDER_ID;
+		// cobwebs grab anything that reaches into them (checked at the body's corners)
+		this.inWeb = at(y + 0.3) === WEB_ID || at(y + this.h - 0.3) === WEB_ID;
+		if (!this.inWeb && this.hw > 0.15) {
+			const r = this.hw * 0.8;
+			for (const [sx, sz] of [[r, 0], [-r, 0], [0, r], [0, -r]]) {
+				if (w.getBlock(Math.floor(x + sx), Math.floor(y + 0.3), Math.floor(z + sz)) === WEB_ID) { this.inWeb = true; break; }
+			}
+		}
 	}
 }
 
@@ -104,6 +119,8 @@ class World {
 		this.dirtySet = new Set();
 		this.falling = [];               // falling block entities
 		this.waterQueue = [];            // [x,y,z,depth]
+		this.lavaQueue = [];             // [x,y,z,depth] - lava flows on a slower tick
+		this.plates = new Map();         // bkey -> [x,y,z] pressure plates
 		this.scheduled = [];             // {x,y,z,at,type}
 		this.group = new THREE.Group();
 		scene.add(this.group);
@@ -117,6 +134,8 @@ class World {
 		this._lightTick = 0;
 		this._randTick = 0;
 		this._waterTick = 0;
+		this._lavaTick = 0;
+		this._plateTick = 0;
 		this.saveDirty = false;
 		this._lastChunk = null; this._lastKey = '';
 	}
@@ -191,6 +210,8 @@ class World {
 		if (newDef && newDef.entity && !this.entities.has(key)) {
 			this.entities.set(key, this.makeEntity(newDef, x, y, z));
 		}
+		if (oldDef && oldDef.plate && !(newDef && newDef.plate)) this.plates.delete(key);
+		if (newDef && newDef.plate) this.plates.set(key, [x, y, z]);
 		if (opts.meta !== undefined) this.setMeta(x, y, z, opts.meta);
 		else if (oldDef && (oldDef.entity || this.meta.has(key)) && !newDef?.entity) this.meta.delete(key);
 
@@ -211,7 +232,15 @@ class World {
 		if (def.interact === 'sign') return { type: 'sign', text: '', facing: 0 };
 		if (def.name === 'spawner') return { type: 'spawner', kind: 'zombie', timer: 0, cooldown: 0 };
 		if (def.name === 'campfire') return { type: 'campfire', lit: true };
+		if (def.plate) return { type: 'plate', pressed: false };
 		return { type: 'generic' };
+	}
+
+	/** Register a pressure plate that was generated with the world (not placed through setBlock). */
+	addPlate(x, y, z) {
+		const key = bkey(x, y, z);
+		this.plates.set(key, [x, y, z]);
+		if (!this.entities.has(key)) this.entities.set(key, { type: 'plate', pressed: false });
 	}
 
 	/* ---------------------------------------------------------- lighting */
@@ -318,7 +347,8 @@ class World {
 			this.setBlockLight(x, y, z, newEmit);
 			this.propagate([x, y, z, newEmit], 'block');
 		}
-		if (newF >= 15 && oldF < 15) this.unpropagate(x, y, z, 'block');
+		// an opaque block blocks the light of others - unless it is a light source itself (lava)
+		if (newF >= 15 && oldF < 15 && newEmit === 0) this.unpropagate(x, y, z, 'block');
 		if (newF < 15 && oldF >= 15) this.pullLight(x, y, z, 'block');
 		// sky light
 		if (newF >= 15 && oldF < 15) this.unpropagate(x, y, z, 'sky');
@@ -593,13 +623,17 @@ class World {
 	neighborUpdate(x, y, z) {
 		const id = this.getBlock(x, y, z);
 		if (id === 0) {
-			// air appeared next to water? schedule spread
+			// air appeared next to a fluid? schedule it to spread
 			for (const d of DIRS) {
 				const n = this.getBlock(x + d[0], y + d[1], z + d[2]);
-				if (n === blkId('water')) { this.waterQueue.push([x + d[0], y + d[1], z + d[2], 0]); break; }
+				if (n === WATER_ID) this.waterQueue.push([x + d[0], y + d[1], z + d[2], 0]);
+				else if (n === LAVA_ID) this.lavaQueue.push([x + d[0], y + d[1], z + d[2], 0]);
 			}
 			return;
 		}
+		// something changed beside a fluid: let it reconsider where it can go
+		if (id === WATER_ID) { this.waterQueue.push([x, y, z, 0]); return; }
+		if (id === LAVA_ID) { this.lavaQueue.push([x, y, z, 0]); return; }
 		const def = B.list[id];
 		if (!def) return;
 		const below = this.getBlock(x, y - 1, z);
@@ -710,11 +744,12 @@ class World {
 		this.timeMs = (this.timeMs || 0) + dt * 1000;
 		this.tickFurnaces(dt);
 		this.tickRandom(dt, player);
-		this.tickWater(dt);
+		this.tickFluids(dt);
 		this.tickFalling(dt);
 		this.tickScheduled(player);
 		this.tickSpawners(dt, player);
 		this.tickWeather(dt);
+		this.tickPlates(dt, player);
 	}
 
 	/** Weather cycle: clear -> rain/storm -> clear. Intensity ramps smoothly. */
@@ -759,8 +794,9 @@ class World {
 					const fuelTime = fuelOf(ent.fuel.id);
 					if (fuelTime > 0) {
 						ent.burnMax = ent.burn = fuelTime;   // coal = 80s = 8 items at 10s each
+						const wasLava = ent.fuel.id === 'lava_bucket';   // a bucket of lava burns 100 items long, and leaves the empty bucket
 						ent.fuel.count -= 1;
-						if (ent.fuel.count <= 0) ent.fuel = null;
+						if (ent.fuel.count <= 0) ent.fuel = wasLava ? { id: 'bucket', count: 1, dur: 0 } : null;
 						this.saveDirty = true;
 					}
 				} else if (ent.cook > 0) ent.cook = Math.max(0, ent.cook - dt * 2);
@@ -841,33 +877,74 @@ class World {
 		else this.gen.buildOak(setW, x, y, z, 4 + rng.int(3), rng);
 	}
 
-	tickWater(dt) {
+	/** Water runs on a fast tick and spreads far; lava on a slow one and only a little. */
+	tickFluids(dt) {
 		this._waterTick += dt;
-		if (this._waterTick < 0.25) return;
-		this._waterTick = 0;
-		let budget = 48;
-		while (this.waterQueue.length > 0 && budget > 0) {
-			const [x, y, z, depth] = this.waterQueue.shift();
+		if (this._waterTick >= 0.25) { this._waterTick = 0; this.flowQueue(this.waterQueue, WATER_ID, 4, 48); }
+		this._lavaTick += dt;
+		if (this._lavaTick >= 1.0) { this._lavaTick = 0; this.flowQueue(this.lavaQueue, LAVA_ID, 2, 16); }
+	}
+
+	/** A fluid block placed or generated by the world is a source; blocks it spread into are not. */
+	isSource(x, y, z) {
+		const m = this.getMeta(x, y, z);
+		return !(m && m.flow);
+	}
+
+	/** Water on a lava source makes obsidian, on spreading lava plain cobblestone - the classic generator. */
+	hardenLava(x, y, z) {
+		if (this.getBlock(x, y, z) !== LAVA_ID) return;
+		this.setBlock(x, y, z, blkId(this.isSource(x, y, z) ? 'obsidian' : 'cobble'));
+		if (this.onLavaHarden) this.onLavaHarden(x, y, z);
+	}
+
+	flowQueue(queue, id, maxDepth, budget) {
+		const other = id === WATER_ID ? LAVA_ID : WATER_ID;
+		while (queue.length > 0 && budget > 0) {
+			const [x, y, z, depth] = queue.shift();
 			budget--;
-			const here = this.getBlock(x, y, z);
-			if (here !== blkId('water')) continue;
-			// flow down
+			if (this.getBlock(x, y, z) !== id) continue;
+			// wherever the two fluids touch, the lava turns to stone
+			let hardened = false;
+			for (const d of DIRS) {
+				if (this.getBlock(x + d[0], y + d[1], z + d[2]) !== other) continue;
+				if (id === LAVA_ID) { this.hardenLava(x, y, z); hardened = true; break; }
+				this.hardenLava(x + d[0], y + d[1], z + d[2]);
+			}
+			if (hardened) continue;
+			// flows down if it can, otherwise spreads sideways a limited distance
+			const flowMeta = { flow: true };
+			const canEnter = (n) => n === 0 || ((B.list[n] || {}).replaceable && !(B.list[n] || {}).fluid);
 			const below = this.getBlock(x, y - 1, z);
-			if (y > 0 && (below === 0 || (B.list[below] || {}).replaceable) && !B.list[below]?.fluid) {
-				this.setBlock(x, y - 1, z, blkId('water'), { noNeighbor: true });
-				this.waterQueue.push([x, y - 1, z, 0]);
+			if (y > 0 && canEnter(below)) {
+				this.setBlock(x, y - 1, z, id, { noNeighbor: true, meta: flowMeta });
+				queue.push([x, y - 1, z, 0]);
 				continue;
 			}
-			// spread sideways
-			if (depth < 4) {
-				for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-					const n = this.getBlock(x + dx, y, z + dz);
-					if (n === 0 || (B.list[n] || {}).replaceable) {
-						this.setBlock(x + dx, y, z + dz, blkId('water'), { noNeighbor: true });
-						this.waterQueue.push([x + dx, y, z + dz, depth + 1]);
-					}
-				}
+			if (depth >= maxDepth) continue;
+			for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+				const n = this.getBlock(x + dx, y, z + dz);
+				if (!canEnter(n)) continue;
+				this.setBlock(x + dx, y, z + dz, id, { noNeighbor: true, meta: flowMeta });
+				queue.push([x + dx, y, z + dz, depth + 1]);
 			}
+		}
+	}
+
+	/** Pressure plates fire when the player steps on them; they re-arm once stepped off. */
+	tickPlates(dt, player) {
+		this._plateTick += dt;
+		if (this._plateTick < 0.1) return;
+		this._plateTick = 0;
+		if (this.plates.size === 0 || !player) return;
+		const px = player.pos.x, pz = player.pos.z, bb = player.body.aabb();
+		for (const [key, [x, y, z]] of this.plates) {
+			if (Math.abs(x + 0.5 - px) > 24 || Math.abs(z + 0.5 - pz) > 24) continue;
+			const ent = this.entities.get(key);
+			if (!ent) { this.plates.delete(key); continue; }
+			const on = bb.x1 > x && bb.x0 < x + 1 && bb.z1 > z && bb.z0 < z + 1 && bb.y0 < y + 0.08 && bb.y1 > y;
+			if (on && !ent.pressed) { ent.pressed = true; if (this.onPlatePress) this.onPlatePress(x, y, z); }
+			else if (!on && ent.pressed) ent.pressed = false;
 		}
 	}
 

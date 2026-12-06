@@ -97,7 +97,11 @@ function deserializeWorld(data, world, player) {
 		world.editsByChunk.get(ck).set(cIdx(x & 15, y, z & 15), id);
 	}
 	for (const [k, v] of (data.meta || [])) world.meta.set(k, v);
-	for (const [k, v] of (data.entities || [])) world.entities.set(k, v);
+	for (const [k, v] of (data.entities || [])) {
+		world.entities.set(k, v);
+		// pressure plates keep a quick index for their step check
+		if (v && v.type === 'plate') world.plates.set(k, k.split(',').map(Number));
+	}
 	world.time = data.time ?? 0.3;
 	world.day = data.day || 1;
 	player.deserialize(data.player);

@@ -55,6 +55,7 @@ const Mesher = {
 			fragmentShader: `
 				uniform sampler2D uAtlas;
 				uniform float uDay;
+				uniform float uTime;
 				uniform float uAlpha;
 				uniform vec3 uFogColor;
 				uniform float uFogNear;
@@ -83,6 +84,7 @@ const Mesher = {
 					vec3 col = tex.rgb * vTint * vLight.b * l;
 					col *= mix(vec3(1.0), vec3(1.13, 1.02, 0.86), clamp(block - sky * 0.7, 0.0, 1.0));
 					${d.includes('WATER') ? 'col += vec3(0.09, 0.11, 0.13) * (0.5 + 0.5 * sin(uTime * 2.0 + vWorldPos.x * 2.2 + vWorldPos.z * 1.7));' : ''}
+					${d.includes('LAVA') ? 'col *= 1.0 + 0.10 * sin(uTime * 1.3 + vWorldPos.x * 2.6 + vWorldPos.z * 2.1);' : ''}
 					float fogF = smoothstep(uFogNear, uFogFar, vFogDepth);
 					col = mix(col, uFogColor, fogF);
 					float alpha = tex.a * uAlpha;
@@ -111,6 +113,8 @@ const Mesher = {
 			cutout: mk('CUTOUT', { side: THREE.DoubleSide }),
 			foliage: mk('CUTOUT SWAY', { side: THREE.DoubleSide }),
 			water: mk('WATER CUTOUT', { transparent: true, depthWrite: false, side: THREE.DoubleSide }),
+			// lava glows (its vertices carry full light), so it is opaque and needs no transparency
+			lava: mk('LAVA', { side: THREE.DoubleSide }),
 		};
 		return this._mats;
 	},
@@ -151,6 +155,7 @@ const Mesher = {
 			cutout: { pos: [], uv: [], lig: [], idx: [], tin: [] },
 			foliage: { pos: [], uv: [], lig: [], idx: [], tin: [] },
 			water: { pos: [], uv: [], lig: [], idx: [], tin: [] },
+			lava: { pos: [], uv: [], lig: [], idx: [], tin: [] },
 		};
 		const blocks = c.blocks;
 		const ox = c.cx * CHUNK, oz = c.cz * CHUNK;
@@ -179,7 +184,7 @@ const Mesher = {
 		};
 
 		// light/heat emitters for ambient particles (flames & smoke)
-		const torchId = blkId('torch'), campfireId = blkId('campfire');
+		const torchId = blkId('torch'), campfireId = blkId('campfire'), lavaId = blkId('lava');
 		const furnLit = blkId('furnace_lit'), smLit = blkId('smoker_lit'), blastLit = blkId('blast_furnace_lit');
 		c.emitters = [];
 
@@ -194,9 +199,11 @@ const Mesher = {
 					const meta = world.meta.get(bkey(wx, y, wz));
 					const shape = def.shape;
 					if (id === torchId || id === campfireId) {
-						c.emitters.push([wx, y, wz, id === campfireId ? 'flame' : 'flame']);
+						c.emitters.push([wx, y, wz, 'flame']);
 					} else if (id === furnLit || id === smLit || id === blastLit) {
 						c.emitters.push([wx, y, wz, 'smoke']);
+					} else if (id === lavaId) {
+						c.emitters.push([wx, y, wz, 'lava']);
 					}
 					if (shape === 'cube' || shape === 'cactus') {
 						// tint grass tops & all leaf faces by biome
@@ -206,8 +213,9 @@ const Mesher = {
 					} else if (shape === 'liquid' || def.name === 'ice') {
 						this.emitLiquid(buckets, world, wx, y, wz, id, def, getB, getSky, getBL);
 					} else {
-						// plants (cross shapes) sway in the wind and carry the biome tint
-						const isPlant = shape === 'cross';
+						// plants (cross shapes) sway in the wind and carry the biome tint;
+						// cobwebs hang still and stay white
+						const isPlant = shape === 'cross' && !def.noSway;
 						this.emitCustom(buckets, world, wx, y, wz, id, def, meta, getB, getSky, getBL, isPlant ? tintAt(lx, lz) : null, isPlant);
 					}
 				}
@@ -221,10 +229,12 @@ const Mesher = {
 		c.meshC = this.makeMesh(buckets.cutout, mats.cutout, ox, oz);
 		c.meshF = this.makeMesh(buckets.foliage, mats.foliage, ox, oz);
 		c.meshW = this.makeMesh(buckets.water, mats.water, ox, oz);
+		c.meshL = this.makeMesh(buckets.lava, mats.lava, ox, oz);
 		if (c.meshO) world.group.add(c.meshO);
 		if (c.meshC) world.group.add(c.meshC);
 		if (c.meshF) world.group.add(c.meshF);
 		if (c.meshW) world.group.add(c.meshW);
+		if (c.meshL) world.group.add(c.meshL);
 		c.meshed = true;
 	},
 
@@ -249,7 +259,7 @@ const Mesher = {
 	},
 
 	disposeChunkMeshes(c, keepFlag) {
-		for (const k of ['meshO', 'meshC', 'meshF', 'meshW']) {
+		for (const k of ['meshO', 'meshC', 'meshF', 'meshW', 'meshL']) {
 			if (c[k]) {
 				c[k].parent && c[k].parent.remove(c[k]);
 				c[k].geometry.dispose();
@@ -363,11 +373,13 @@ const Mesher = {
 
 	/* ---------------------------------------------------------- liquid */
 	emitLiquid(buckets, world, x, y, z, id, def, getB, getSky, getBL) {
-		const b = buckets.water;
+		const isLava = !!def.lava;
+		const b = isLava ? buckets.lava : buckets.water;
 		const isIce = def.name === 'ice';
 		const tIdx = TileIndex[def.tiles.all];
 		const uv = tileUV(tIdx);
-		const sky = getSky(x, y, z) / 15, bl = getBL(x, y, z) / 15;
+		// lava is its own light source: full brightness on every vertex, day or night
+		const sky = isLava ? 1 : getSky(x, y, z) / 15, bl = isLava ? 1 : getBL(x, y, z) / 15;
 		const topY = isIce ? 1 : 0.875;
 		const above = getB(x, y + 1, z);
 		const pushQuad = (corners, uvs, shade) => {
@@ -381,7 +393,7 @@ const Mesher = {
 			}
 			b.idx.push(vi, vi + 1, vi + 2, vi, vi + 2, vi + 3);
 		};
-		const waterAbove = above === blkId('water');
+		const waterAbove = above === id;
 		if (!waterAbove && !OPAQUE[above]) {
 			pushQuad([[0, topY, 1], [1, topY, 1], [1, topY, 0], [0, topY, 0]], [[uv.u0, uv.v0], [uv.u1, uv.v0], [uv.u1, uv.v1], [uv.u0, uv.v1]], 1.0);
 		}
@@ -394,14 +406,14 @@ const Mesher = {
 		];
 		for (const sd of sideDefs) {
 			const nid = getB(x + sd.n[0], y, z + sd.n[2]);
-			if (nid === blkId('water') || OPAQUE[nid]) continue;
+			if (nid === id || OPAQUE[nid]) continue;
 			const uvs = [];
 			for (const k of sd.c) uvs.push([k[0] ? uv.u1 : uv.u0, k[1] >= topY ? uv.v1 : uv.v0]);
 			pushQuad(sd.c, uvs, 0.82);
 		}
 		// bottom
 		const below = getB(x, y - 1, z);
-		if (y > 0 && below !== blkId('water') && !OPAQUE[below]) {
+		if (y > 0 && below !== id && !OPAQUE[below]) {
 			pushQuad([[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], [[uv.u0, uv.v0], [uv.u1, uv.v0], [uv.u1, uv.v1], [uv.u0, uv.v1]], 0.55);
 		}
 	},
@@ -490,7 +502,8 @@ const Mesher = {
 			else if (d[2] === -1) bx = [0, 0, 0, 1, 1, 3 / 16];
 			else if (d[0] === 1) bx = [13 / 16, 0, 0, 1, 1, 1];
 			else bx = [0, 0, 0, 3 / 16, 1, 1];
-			this.emitBox(bucket, x, y, z, bx, tileOf(tiles.top), t, tileOf(tiles.bottom), null, 0, L, false, false, def.name === 'door' ? 'bottom' : 'top');
+			// (tint, thinSides, slabTop, doorHalf): each half shows its own tile - the window panes up top, the panels below
+			this.emitBox(bucket, x, y, z, bx, tileOf(tiles.top), t, tileOf(tiles.bottom), null, 0, L, false, false, null, def.name === 'door' ? 'bottom' : 'top');
 		} else if (shape === 'trapdoor') {
 			const t = tileOf(tiles.all);
 			const open = meta ? !!meta.open : false;
@@ -530,6 +543,22 @@ const Mesher = {
 		} else if (shape === 'pane') {
 			const t = tileOf(tiles.all);
 			this.emitBox(bucket, x, y, z, [7 / 16, 0, 0, 9 / 16, 1, 1], t, t, t, null, 0, L);
+		} else if (shape === 'flat') {
+			// pressure plates, carpets and the end portal: a 1/16 high sheet on the floor
+			const t = tileOf(tiles.all);
+			this.emitBox(bucket, x, y, z, [0, 0, 0, 1, 1 / 16, 1], t, t, t, null, 0, L);
+		} else if (shape === 'bars') {
+			// a post in the middle, with two rails running to every side it connects to
+			const t = tileOf(tiles.all);
+			this.emitBox(bucket, x, y, z, [7 / 16, 0, 7 / 16, 9 / 16, 1, 9 / 16], t, t, t, null, 0, L);
+			const joins = (nid) => nid === id || OPAQUE[nid];
+			for (const y0 of [2 / 16, 12 / 16]) {
+				const y1 = y0 + 2 / 16;
+				if (joins(getB(x + 1, y, z))) this.emitBox(bucket, x, y, z, [9 / 16, y0, 7 / 16, 1, y1, 9 / 16], t, t, t, null, 0, L);
+				if (joins(getB(x - 1, y, z))) this.emitBox(bucket, x, y, z, [0, y0, 7 / 16, 7 / 16, y1, 9 / 16], t, t, t, null, 0, L);
+				if (joins(getB(x, y, z + 1))) this.emitBox(bucket, x, y, z, [7 / 16, y0, 9 / 16, 9 / 16, y1, 1], t, t, t, null, 0, L);
+				if (joins(getB(x, y, z - 1))) this.emitBox(bucket, x, y, z, [7 / 16, y0, 0, 9 / 16, y1, 7 / 16], t, t, t, null, 0, L);
+			}
 		} else {
 			// fallback: cube
 			this.emitCube(buckets, world, x, y, z, id, def, meta, getB, getSky, getBL);

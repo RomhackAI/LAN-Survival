@@ -80,14 +80,14 @@ class Player {
 		const wl = Math.hypot(wx, wz);
 		if (wl > 0) { wx /= wl; wz /= wl; }
 
-		const sprinting = input.sprint && input.fwd && !input.sneak && (this.hunger > 6 || creative) && !b.inWater;
+		const sprinting = input.sprint && input.fwd && !input.sneak && (this.hunger > 6 || creative) && !b.inWater && !b.inLava;
 		const sneaking = input.sneak && !this.flying;
 		this.sprinting = sprinting;
 
 		let speed = 4.3;
 		if (sprinting) speed = 5.6;
 		if (sneaking) speed = 1.3;
-		if (b.inWater && !this.flying) speed = 2.4;
+		if (!this.flying) { if (b.inWater) speed = 2.4; else if (b.inLava) speed = 1.2; }
 		if (this.flying) speed = sprinting ? 21 : 11;
 
 		// horizontal velocity control
@@ -100,10 +100,12 @@ class Player {
 		// vertical
 		if (this.flying) {
 			b.vel.y += ((input.space ? 9 : 0) + (input.sneak ? -9 : 0) - b.vel.y) * Math.min(1, 14 * dt);
-		} else if (b.inWater) {
-			b.vel.y -= 6 * dt;
-			if (b.vel.y < -2.2) b.vel.y = -2.2;
-			if (input.space) b.vel.y = Math.min(b.vel.y + 24 * dt, 3.2);
+		} else if (b.inWater || b.inLava) {
+			// swimming; lava is thicker, so you sink and rise more slowly in it
+			const drag = b.inLava ? 0.55 : 1;
+			b.vel.y -= 6 * dt * drag;
+			if (b.vel.y < -2.2 * drag) b.vel.y = -2.2 * drag;
+			if (input.space) b.vel.y = Math.min(b.vel.y + 24 * dt * drag, 3.2 * drag);
 			b.vel.y *= (1 - 1.6 * dt);
 			this.fallStart = null;
 		} else if (b.onLadder) {
@@ -122,7 +124,7 @@ class Player {
 		}
 
 		// fall tracking
-		if (!b.onGround && !this.flying && !b.inWater && !b.onLadder) {
+		if (!b.onGround && !this.flying && !b.inWater && !b.inLava && !b.onLadder) {
 			if (this.fallStart === null || b.pos.y > this.fallStart) this.fallStart = b.pos.y;
 		}
 
@@ -133,6 +135,8 @@ class Player {
 		const sneakSave = sneaking && wasGround && !this.flying;
 		const targetEye = sneaking ? 1.32 : 1.62;
 		this.eyeH += (targetEye - this.eyeH) * Math.min(1, dt * 14);
+		// cobwebs hold you: you drop slowly instead of falling, and there is no fall damage
+		if (b.inWeb) { b.vel.x *= 0.12; b.vel.z *= 0.12; if (b.vel.y < -0.4) b.vel.y = -0.4; this.fallStart = null; }
 		b.move(dt);
 		if (sneakSave && !this.groundBelow()) {
 			// undo horizontal movement that would walk off an edge
@@ -144,7 +148,7 @@ class Player {
 		if (b.onGround && !wasGround && this.fallStart !== null) {
 			const dist = this.fallStart - b.pos.y;
 			this.fallStart = null;
-			if (dist > 3.5 && !creative && !b.inWater) {
+			if (dist > 3.5 && !creative && !b.inWater && !b.inLava) {
 				const dmg = Math.floor(dist - 3);
 				if (dmg > 0) { this.damage(dmg, 'fall'); Sfx.play('thud', 1); }
 			}
@@ -199,6 +203,21 @@ class Player {
 			this.changed = true;
 		}
 
+		// lava burns, and keeps you burning for a moment after you get out - water puts the fire out
+		if (this.body.inLava) {
+			this.lavaT = (this.lavaT || 0) + dt;
+			this.fireT = 4;
+			if (this.lavaT > 0.5) { this.lavaT = 0; this.damage(4, 'lava'); }
+		}
+		if (this.fireT > 0) {
+			if (this.body.inWater) this.fireT = 0;
+			else {
+				this.fireT -= dt;
+				this.burnTick = (this.burnTick || 0) + dt;
+				if (this.burnTick > 1) { this.burnTick = 0; this.damage(1, 'fire'); }
+			}
+		}
+
 		// suffocation
 		const e = this.eye();
 		const headBlock = this.world.getBlock(Math.floor(e.x), Math.floor(e.y), Math.floor(e.z));
@@ -217,8 +236,9 @@ class Player {
 				if (B.list[id] && B.list[id].hurts) { hurt = true; break; }
 			}
 			if (!hurt) {
+				// and so does what you stand on: campfires, magma...
 				const below = this.world.getBlock(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z));
-				if (below === blkId('campfire')) hurt = true;
+				if (below === blkId('campfire') || (B.list[below] && B.list[below].hurts)) hurt = true;
 			}
 			if (hurt) { this.damage(1, 'cactus'); }
 			this.touchTimer = 0;

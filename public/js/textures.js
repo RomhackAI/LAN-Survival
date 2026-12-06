@@ -84,11 +84,43 @@ function cobblePaint(P, rng) {
 function stonePaint(P, rng) { P.speck(STONE, 7); P.blobs([110, 110, 110], 4, true); P.blobs([138, 138, 138], 3, true); }
 function orePaint(P, rng, c, n) {
 	stonePaint(P, rng);
+	oreBlobs(P, rng, c, n);
+}
+/** Mineral specks laid over whichever rock the painter already put down. */
+function oreBlobs(P, rng, c, n) {
 	for (let i = 0; i < n; i++) {
 		const x = 1 + (rng() * 12 | 0), y = 1 + (rng() * 12 | 0);
 		P.rect(x, y, 2, 2, c);
 		P.px(x, y, [clamp255(c[0] + 45), clamp255(c[1] + 45), clamp255(c[2] + 45)]);   // sparkle
 		P.px(x + 1, y + 1, [clamp255(c[0] - 30), clamp255(c[1] - 30), clamp255(c[2] - 30)]);
+	}
+}
+/** Cobbled stones: `g0..g1` is the brightness range of the stones, mortar shows between them. */
+function cobbleTile(P, rng, mortar, g0, g1) {
+	P.fill(mortar);
+	for (let i = 0; i < 10; i++) {
+		const x = (rng() * 13 | 0), y = (rng() * 13 | 0), w = 3 + (rng() * 3 | 0), h = 3 + (rng() * 2 | 0);
+		const g = g0 + (rng() * (g1 - g0) | 0);
+		P.rect(x, y, w, h, [g, g, g]);
+		P.hline(y, x, x + w - 1, [g + 22, g + 22, g + 22]);
+		P.vline(x, y, y + h - 1, [g + 14, g + 14, g + 14]);
+		P.hline(y + h - 1, x, x + w - 1, [g - 28, g - 28, g - 28]);
+	}
+}
+const STONE_BRICK_PAL = { mortar: [122, 122, 122], brick: [138, 138, 138], hi: [150, 150, 150], lo: [110, 110, 110], crack: [95, 95, 95] };
+function stoneBricksPaint(P, rng, cracked, pal) {
+	pal = pal || STONE_BRICK_PAL;
+	P.fill(pal.mortar);
+	for (let row = 0; row < 2; row++) {
+		const y = row * 8;
+		const off = (row % 2) * 8;
+		for (let b = 0; b < 2; b++) {
+			const x = (off + b * 8) % 16;
+			P.rect(x + 1, y + 1, 6, 6, pal.brick);
+			P.hline(y + 1, x + 1, x + 6, pal.hi);
+			P.hline(y + 6, x + 1, x + 6, pal.lo);
+			if (cracked && ((row + b) % 2 === 0)) { P.vline(x + 3, y + 2, y + 5, pal.crack); P.vline(x + 4, y + 3, y + 5, pal.crack); }
+		}
 	}
 }
 function planksPaint(P, rng, base) {
@@ -231,17 +263,7 @@ const TILE_PAINTERS = {
 			for (let s = 0; s < 5; s++) { P.px(x, y, [98, 98, 98]); x += r() < 0.5 ? 1 : 0; y += r() < 0.7 ? 1 : 0; }
 		}
 	},
-	cobble: (P, r) => {
-		P.fill([78, 78, 78]);   // mortar between stones
-		for (let i = 0; i < 10; i++) {
-			const x = (r() * 13 | 0), y = (r() * 13 | 0), w = 3 + (r() * 3 | 0), h = 3 + (r() * 2 | 0);
-			const g = 100 + (r() * 55 | 0);
-			P.rect(x, y, w, h, [g, g, g]);
-			P.hline(y, x, x + w - 1, [g + 22, g + 22, g + 22]);
-			P.vline(x, y, y + h - 1, [g + 14, g + 14, g + 14]);
-			P.hline(y + h - 1, x, x + w - 1, [g - 28, g - 28, g - 28]);
-		}
-	},
+	cobble: (P, r) => cobbleTile(P, r, [78, 78, 78], 100, 155),
 	mossy: (P, r) => { cobblePaint(P, r); for (let i = 0; i < 22; i++) P.px(r() * 16 | 0, r() * 16 | 0, [88, 120, 60]); },
 	bricks: bricksPaint,
 	stonebricks: (P, r) => stoneBricksPaint(P, r, false),
@@ -386,6 +408,145 @@ const TILE_PAINTERS = {
 for (let i = 0; i < 16; i++) {
 	TILE_PAINTERS['wool_' + i] = ((idx) => (P, r) => { const c = WOOL_PALETTE[idx]; P.speck(c, 10); P.blobs([c[0] - 20, c[1] - 20, c[2] - 20], 6, true); P.blobs([c[0] + 15, c[1] + 15, c[2] + 15], 5, true); })(i);
 }
+
+/* ------------------------------------------------------------- deepslate & later tiles
+   Appended after the original tiles, so every tile that existed keeps its index. */
+const DEEP = [86, 86, 88], DEEP_D = [60, 60, 62], DEEP_L = [108, 108, 110];
+const TUFF = [104, 104, 97];
+function deepslatePaint(P, rng, top) {
+	P.speck(DEEP, 4);
+	if (top) { P.blobs(DEEP_D, 7, true); P.blobs(DEEP_L, 5, true); return; }
+	// vertical striations, as if the rock had been squeezed from below
+	for (let x = 0; x < 16; x++) {
+		const k = (((x * 5 + 2) % 7) - 3) * 4;
+		P.vline(x, 0, 15, [DEEP[0] + k, DEEP[1] + k, DEEP[2] + k]);
+	}
+	for (let i = 0; i < 7; i++) {
+		const x = rng() * 16 | 0, y0 = rng() * 9 | 0, h = 4 + (rng() * 7 | 0);
+		P.vline(x, y0, Math.min(15, y0 + h), DEEP_D);
+	}
+	P.blobs(DEEP_L, 3, false);
+}
+const deepOre = (c, n) => (P, r) => { deepslatePaint(P, r); oreBlobs(P, r, c, n); };
+
+Object.assign(TILE_PAINTERS, {
+	deepslate: (P, r) => deepslatePaint(P, r),
+	deepslate_top: (P, r) => deepslatePaint(P, r, true),
+	cobbled_deepslate: (P, r) => cobbleTile(P, r, [40, 40, 42], 60, 96),
+	polished_deepslate: (P, r) => {
+		P.speck([88, 88, 90], 3); P.border([66, 66, 68]);
+		P.hline(1, 1, 14, [102, 102, 104]); P.vline(1, 1, 14, [102, 102, 104]);
+		P.hline(14, 1, 14, [76, 76, 78]); P.vline(14, 1, 14, [76, 76, 78]);
+	},
+	deepslate_bricks: (P, r) => stoneBricksPaint(P, r, false, { mortar: [48, 48, 50], brick: [88, 88, 90], hi: [102, 102, 104], lo: [70, 70, 72], crack: [60, 60, 62] }),
+	deepslate_tiles: (P, r) => {
+		P.fill([50, 50, 52]);
+		for (let row = 0; row < 4; row++) {
+			const y = row * 4, off = (row % 2) * 2;
+			for (let cell = 0; cell < 4; cell++) {
+				const x0 = cell * 4 + off, g = 84 + (r() * 10 | 0);
+				for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) {
+					const xx = (x0 + i) % 16;
+					if (i === 3) continue;   // mortar joint
+					P.px(xx, y + j, [g + (j === 0 ? 12 : 0), g + (j === 0 ? 12 : 0), g + (j === 0 ? 14 : 2)]);
+				}
+			}
+		}
+	},
+	chiseled_deepslate: (P, r) => {
+		deepslatePaint(P, r); P.border(DEEP_L);
+		P.rect(2, 2, 12, 1, DEEP_D); P.rect(2, 13, 12, 1, DEEP_D); P.rect(2, 2, 1, 12, DEEP_D); P.rect(13, 2, 1, 12, DEEP_D);
+		P.rect(5, 4, 6, 8, DEEP_L); P.rect(6, 6, 4, 4, DEEP_D);
+	},
+	reinforced_deepslate: (P, r) => {
+		P.speck([62, 62, 66], 3); P.border([104, 104, 108]); P.rect(2, 2, 12, 12, [44, 44, 48]);
+		P.rect(4, 4, 8, 8, [62, 62, 66]);
+		for (const [x, y] of [[2, 2], [12, 2], [2, 12], [12, 12]]) { P.px(x, y, [140, 140, 144]); P.px(x + 1, y, [104, 104, 108]); P.px(x, y + 1, [104, 104, 108]); }
+	},
+	tuff: (P, r) => { P.speck(TUFF, 7); P.blobs([84, 84, 78], 6, true); P.blobs([122, 122, 114], 4, true); },
+	polished_tuff: (P, r) => { P.speck([110, 110, 103], 3); P.border([92, 92, 86]); P.hline(1, 1, 14, [122, 122, 115]); },
+	tuff_bricks: (P, r) => stoneBricksPaint(P, r, false, { mortar: [84, 84, 78], brick: [114, 114, 106], hi: [126, 126, 118], lo: [94, 94, 88], crack: [80, 80, 74] }),
+	stonebricks_mossy: (P, r) => {
+		stoneBricksPaint(P, r, false);
+		for (let i = 0; i < 16; i++) {
+			const x = r() * 15 | 0, y = r() * 15 | 0;
+			P.px(x, y, [88, 124, 62]); P.px(x + 1, y, [70, 104, 52]); if (r() < 0.5) P.px(x, y + 1, [70, 104, 52]);
+		}
+	},
+	deepslate_coal_ore: deepOre([35, 35, 35], 5),
+	deepslate_copper_ore: deepOre(COPPER, 5),
+	deepslate_iron_ore: deepOre([216, 175, 147], 5),
+	deepslate_gold_ore: deepOre([252, 222, 112], 5),
+	deepslate_lapis_ore: deepOre([38, 85, 204], 5),
+	deepslate_redstone_ore: deepOre([255, 60, 50], 5),
+	deepslate_diamond_ore: deepOre([93, 236, 245], 4),
+	deepslate_emerald_ore: deepOre([23, 217, 111], 3),
+	cut_sandstone: (P, r) => {
+		P.speck([216, 203, 155], 4);
+		const d = [188, 174, 126];
+		P.vline(0, 0, 15, d); P.vline(8, 0, 15, d); P.hline(0, 0, 15, d); P.hline(8, 0, 15, d);
+		P.hline(1, 1, 7, [230, 218, 172]); P.hline(9, 9, 15, [230, 218, 172]);
+	},
+	chiseled_sandstone: (P, r) => {
+		P.speck([216, 203, 155], 4); P.border([190, 176, 128]);
+		P.rect(2, 2, 12, 1, [232, 220, 174]); P.rect(2, 2, 1, 12, [232, 220, 174]);
+		P.rect(3, 13, 11, 1, [198, 184, 136]); P.rect(13, 3, 1, 11, [198, 184, 136]);
+		// a worn guardian face, the way the old builders signed their work
+		P.rect(4, 5, 2, 2, [186, 172, 124]); P.rect(10, 5, 2, 2, [186, 172, 124]);
+		P.rect(6, 9, 4, 3, [186, 172, 124]); P.px(7, 9, [216, 203, 155]); P.px(8, 9, [216, 203, 155]);
+	},
+	smooth_sandstone: (P, r) => { P.speck([222, 209, 160], 3); P.hline(0, 0, 15, [204, 191, 143]); P.hline(15, 0, 15, [204, 191, 143]); P.hline(1, 0, 15, [232, 220, 174]); },
+	orange_terracotta: (P, r) => P.speck([161, 83, 37], 6),
+	blue_terracotta: (P, r) => P.speck([74, 59, 91], 6),
+	netherrack: (P, r) => { P.speck([98, 40, 40], 10); P.blobs([66, 22, 24], 7, true); P.blobs([128, 58, 54], 4, false); },
+	magma: (P, r) => {
+		P.speck([58, 25, 12], 6);
+		for (let i = 0; i < 6; i++) {
+			let x = r() * 16 | 0, y = r() * 16 | 0;
+			const len = 4 + (r() * 5 | 0);
+			for (let k = 0; k < len; k++) {
+				P.px(x & 15, y & 15, [246, 118, 20]);
+				if (k % 2 === 0) P.px((x + 1) & 15, y & 15, [252, 200, 70]);
+				x += r() < 0.6 ? 1 : 0; y += r() < 0.5 ? 1 : (r() < 0.3 ? -1 : 0);
+			}
+		}
+	},
+	crying_obsidian: (P, r) => {
+		P.speck([18, 16, 28], 5); P.blobs([70, 45, 110], 4, true); P.blobs([45, 30, 75], 3, false);
+		for (let i = 0; i < 5; i++) {
+			const x = r() * 16 | 0, y0 = r() * 8 | 0, len = 3 + (r() * 6 | 0);
+			P.vline(x, y0, Math.min(15, y0 + len), [150, 86, 220]);
+			P.px(x, Math.min(15, y0 + len), [208, 154, 255]);
+		}
+	},
+	lava: (P, r) => {
+		P.speck([236, 104, 18], 10);
+		P.blobs([252, 196, 64], 7, true); P.blobs([250, 150, 30], 6, true); P.blobs([196, 56, 10], 5, true); P.blobs([255, 232, 130], 3, false);
+	},
+	pressure_plate: (P, r) => { P.speck([128, 128, 128], 5); P.border([92, 92, 92]); P.rect(2, 2, 12, 1, [146, 146, 146]); P.rect(2, 2, 1, 12, [146, 146, 146]); P.rect(2, 13, 12, 1, [108, 108, 108]); P.rect(13, 2, 1, 12, [108, 108, 108]); },
+	white_carpet: (P, r) => { P.speck([234, 236, 236], 5); P.blobs([214, 216, 216], 6, true); P.blobs([248, 250, 250], 4, false); },
+	// every part of this tile is metal: the bar boxes sample whatever piece of it they cover
+	iron_bars: (P, r) => { P.speck([146, 146, 152], 4); P.vline(0, 0, 15, [186, 186, 192]); P.vline(15, 0, 15, [112, 112, 118]); },
+	cobweb: (P, r) => {
+		P.fill([0, 0, 0], 0);
+		const a = [238, 238, 240], b = [206, 206, 212];
+		for (let k = 0; k < 16; k++) { P.px(k, k, a); P.px(15 - k, k, b); }
+		for (let ring = 3; ring <= 7; ring += 4) for (let x = 0; x < 16; x++) for (let y = 0; y < 16; y++) {
+			const d = Math.abs(x - 7.5) + Math.abs(y - 7.5);
+			if (Math.abs(d - ring) < 0.6) P.px(x, y, ring === 3 ? b : a);
+		}
+		for (const [x, y0, y1] of [[2, 0, 2], [13, 0, 3], [3, 12, 15], [12, 13, 15]]) P.vline(x, y0, y1, b);
+	},
+	end_frame_side: (P, r) => { P.speck([219, 223, 165], 5); P.rect(0, 11, 16, 5, [88, 88, 92]); P.hline(11, 0, 15, [60, 60, 64]); P.hline(12, 0, 15, [108, 108, 112]); },
+	end_frame_top: (P, r) => { P.speck([219, 223, 165], 4); P.border([196, 200, 150]); P.rect(5, 5, 6, 6, [40, 96, 66]); P.rect(6, 6, 4, 4, [24, 64, 44]); },
+	end_frame_eye_top: (P, r) => { P.speck([219, 223, 165], 4); P.border([196, 200, 150]); P.rect(5, 5, 6, 6, [20, 60, 40]); P.rect(6, 7, 4, 2, [196, 240, 170]); P.px(7, 7, [16, 36, 28]); P.px(8, 7, [16, 36, 28]); },
+	end_frame_bottom: (P, r) => { P.speck([100, 100, 104], 5); P.border([78, 78, 82]); },
+	end_portal: (P, r) => {
+		P.fill([8, 7, 16]);
+		const cols = [[80, 220, 200], [160, 110, 230], [240, 236, 220], [90, 200, 120], [230, 160, 200]];
+		for (let i = 0; i < 46; i++) P.px(r() * 16 | 0, r() * 16 | 0, cols[r() * cols.length | 0]);
+	},
+});
 
 /* ------------------------------------------------------------- build atlas */
 const TileIndex = {};      // name -> index

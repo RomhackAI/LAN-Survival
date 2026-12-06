@@ -107,6 +107,7 @@ const Sfx = {
 			case 'break': this.noise(N({ dur: 0.15, freq: 700, vol: 0.3 })); break;
 			case 'teleport': this.tone(A({ freq: 900, end: 200, dur: 0.25, type: 'sine', vol: 0.25 })); this.tone(A({ freq: 1400, end: 400, dur: 0.2, type: 'sine', vol: 0.15 })); break;
 			case 'villager': this.tone(A({ freq: 170 + Math.random() * 50, end: 125, dur: 0.22, type: 'sawtooth', vol: 0.09 })); break;
+		case 'pillager': this.tone(A({ freq: 150 + Math.random() * 30, end: 95, dur: 0.26, type: 'square', vol: 0.07 })); break;
 			case 'villager_no': this.tone(A({ freq: 150, end: 90, dur: 0.3, type: 'square', vol: 0.08 })); break;
 			case 'trade': this.tone(A({ freq: 520, end: 820, dur: 0.12, type: 'sine', vol: 0.18 })); setTimeout(() => this.tone(A({ freq: 720, end: 1150, dur: 0.14, type: 'sine', vol: 0.14 })), 90); break;
 		}

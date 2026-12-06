@@ -122,6 +122,7 @@ regItem({ name: 'snowball', label: 'Snowball', stack: 16, category: 'combat', ic
 regItem({ name: 'egg', label: 'Egg', stack: 16, category: 'misc', icon: (P) => { for (let y = 3; y < 14; y++) for (let x = 4; x < 12; x++) { const dx = (x - 8) / 4.5, dy = (y - 8.5) / 5.5; if (dx * dx + dy * dy < 1) P.px(x, y, [240, 238, 230]); } P.px(6, 5, [255, 255, 255]); } });
 regItem({ name: 'bucket', label: 'Bucket', stack: 1, category: 'tools', icon: (P) => { P.rect(4, 5, 8, 8, [180, 180, 186]); P.hline(5, 6, 13, [140, 140, 146]); P.rect(3, 4, 10, 2, [210, 210, 216]); } });
 regItem({ name: 'water_bucket', label: 'Water Bucket', stack: 1, category: 'tools', icon: (P) => { P.rect(4, 5, 8, 8, [180, 180, 186]); P.hline(5, 6, 13, [140, 140, 146]); P.rect(3, 4, 10, 2, [50, 100, 200]); P.px(4, 5, [80, 140, 230]); P.px(11, 5, [80, 140, 230]); } });
+regItem({ name: 'lava_bucket', label: 'Lava Bucket', stack: 1, category: 'tools', fuel: 800, icon: (P) => { P.rect(4, 5, 8, 8, [180, 180, 186]); P.hline(5, 6, 13, [140, 140, 146]); P.rect(3, 4, 10, 2, [236, 104, 18]); P.px(4, 5, [252, 200, 70]); P.px(11, 5, [252, 200, 70]); P.px(7, 4, [255, 232, 130]); } });
 regItem({ name: 'milk_bucket', label: 'Milk Bucket', stack: 1, category: 'food', icon: (P) => { P.rect(4, 5, 8, 8, [180, 180, 186]); P.hline(5, 6, 13, [140, 140, 146]); P.rect(3, 4, 10, 2, [245, 245, 245]); }, drink_milk: true });
 
 /* ------------------------------------------------------------------ armor */
@@ -174,7 +175,12 @@ regItem({ name: 'book', label: 'Book', icon: (P) => { P.rect(4, 2, 9, 12, [140, 
 regItem({ name: 'bowl', label: 'Bowl', icon: bowlIcon(null) });
 regItem({ name: 'name_tag', label: 'Name Tag', icon: (P) => { P.rect(3, 5, 10, 6, [235, 235, 230]); P.rect(4, 6, 8, 4, [250, 250, 246]); dline(P, 7, 11, 10, 14, [180, 180, 180], 1); P.rect(5, 7, 6, 1, [150, 150, 150]); P.rect(5, 9, 4, 1, [150, 150, 150]); } });
 regItem({ name: 'lead', label: 'Lead', icon: (P) => { for (let i = 0; i < 10; i++) P.px(4 + i, 4 + (i % 3), [180, 160, 120]); P.rect(11, 8, 3, 3, [150, 120, 80]); P.px(4, 12, [180, 160, 120]); } });
+// these two always had recipes, but were never registered as items (so they crafted into blank icons)
+regItem({ name: 'compass', label: 'Compass', category: 'tools', stack: 1, icon: (P) => { for (let y = 3; y < 14; y++) for (let x = 3; x < 14; x++) { const dx = (x - 8) / 5, dy = (y - 8) / 5; if (dx * dx + dy * dy < 1) P.px(x, y, dx * dx + dy * dy > 0.55 ? [70, 70, 76] : [150, 152, 160]); } dline(P, 10, 5, 7, 9, [214, 40, 36], 1); dline(P, 6, 11, 7, 9, [236, 236, 240], 1); P.px(8, 8, [30, 30, 34]); } });
+regItem({ name: 'clock', label: 'Clock', category: 'tools', stack: 1, icon: (P) => { for (let y = 3; y < 14; y++) for (let x = 3; x < 14; x++) { const dx = (x - 8) / 5, dy = (y - 8) / 5; if (dx * dx + dy * dy < 1) P.px(x, y, dx * dx + dy * dy > 0.6 ? [214, 176, 60] : [236, 238, 240]); } dline(P, 8, 8, 8, 5, [40, 40, 46], 1); dline(P, 8, 8, 10, 9, [40, 40, 46], 1); P.px(8, 8, [40, 40, 46]); } });
 regItem({ name: 'ender_pearl', label: 'Ender Pearl', category: 'misc', icon: (P) => { for (let y = 3; y < 13; y++) for (let x = 4; x < 12; x++) { const dx = (x - 8) / 4.2, dy = (y - 8.5) / 5.2; if (dx * dx + dy * dy < 1) P.px(x, y, [22, 66, 80]); } P.px(6, 5, [110, 200, 220]); P.px(7, 6, [90, 170, 200]); P.px(9, 9, [14, 44, 56]); }, throw: 'pearl' });
+// thrown like a pearl, but it flies toward the nearest stronghold instead of where you look
+regItem({ name: 'eye_of_ender', label: 'Eye of Ender', category: 'misc', stack: 16, icon: (P) => { for (let y = 2; y < 14; y++) for (let x = 3; x < 13; x++) { const dx = (x - 8) / 5, dy = (y - 8) / 6; if (dx * dx + dy * dy < 1) P.px(x, y, [30, 96, 78]); } P.rect(6, 6, 4, 4, [206, 236, 150]); P.px(7, 7, [20, 40, 30]); P.px(8, 7, [20, 40, 30]); P.px(5, 4, [120, 190, 150]); } });
 
 /* dyes (16 colors, wool palette colors) */
 for (let i = 0; i < 16; i++) {
@@ -221,7 +227,7 @@ regItem({ name: 'sweet_berries', label: 'Sweet Berries', category: 'food', food:
 regItem({ name: 'wool', label: 'Wool', place: 'wool_white', category: 'blocks', icon: (P, r) => { for (let y = 3; y < 14; y++) for (let x = 3; x < 14; x++) P.px(x, y, [230 + r() * 20 - 10, 232 + r() * 20 - 10, 234 + r() * 16 - 8]); P.px(5, 5, [255, 255, 255]); } });
 
 /* ------------------------------------------------------------------ block items (auto) */
-const NO_ITEM = new Set(['air', 'water', 'door_top', 'bed_foot', 'furnace_lit', 'smoker_lit', 'blast_furnace_lit', 'wheat_0', 'wheat_1', 'wheat_2', 'wheat_3', 'tall_grass', 'farmland', 'spawner']);
+const NO_ITEM = new Set(['air', 'water', 'lava', 'end_portal', 'door_top', 'bed_foot', 'furnace_lit', 'smoker_lit', 'blast_furnace_lit', 'wheat_0', 'wheat_1', 'wheat_2', 'wheat_3', 'tall_grass', 'farmland', 'spawner']);
 
 /** Isometric block icon drawn from atlas tiles. */
 function blockIconCanvas(blockName) {

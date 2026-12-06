@@ -10,6 +10,11 @@ const BIOMES = {
 const VILLAGE_REGION = 160;
 const VILLAGE_RADIUS = 30;
 
+/** The deepslate layer. Stone gives way to deepslate below these heights (see placeDeepslate). */
+const DEEPSLATE_TOP = 15;     // nothing but stone above this
+const DEEPSLATE_FULL = 7;     // the wavy boundary's mid-height; everything well below is deepslate
+const LAVA_LEVEL = 9;         // caves this deep are flooded with lava
+
 class WorldGen {
 	constructor(seed) {
 		this.seed = seed >>> 0;
@@ -17,6 +22,7 @@ class WorldGen {
 		this.sH = s + 11; this.sDetail = s + 29; this.sRidge = s + 47;
 		this.sTemp = s + 73; this.sMoist = s + 101;
 		this.sCave1 = s + 131; this.sCave2 = s + 167; this.sCave3 = s + 193;
+		this.sDeep = s + 211; this.sTuff = s + 233;
 		this._heightCache = new Map();
 		this._villages = new Map();
 	}
@@ -51,8 +57,10 @@ class WorldGen {
 		if (h <= SEA + 1) return 'beach';
 		const { t, m } = this.climate(x, z);
 		if (h > 46) return 'mountains';
-		if (t < 0.34) return 'snowy';
-		if (t > 0.66 && m < 0.4) return 'desert';
+		// deserts and snowy taiga need to be common enough that their structures
+		// (pyramids, wells, igloos) are something a player actually finds
+		if (t < 0.36) return 'snowy';
+		if (t > 0.63 && m < 0.44) return 'desert';
 		if (m > 0.58) return 'forest';
 		return 'plains';
 	}
@@ -97,7 +105,8 @@ class WorldGen {
 		const rng = new RNG(Math.floor(hash3i(cx, 7, cz, this.seed) * 0x7fffffff));
 		const stone = blkId('stone'), dirt = blkId('dirt'), grass = blkId('grass'), sand = blkId('sand');
 		const water = blkId('water'), bedrock = blkId('bedrock'), snowGrass = blkId('snow_grass');
-		const gravel = blkId('gravel'), clay = blkId('clay'), ice = blkId('ice');
+		const gravel = blkId('gravel'), clay = blkId('clay'), ice = blkId('ice'), lava = blkId('lava');
+		const deep = blkId('deepslate'), tuff = blkId('tuff');
 
 		const set = (lx, y, lz, id) => { blocks[(y * CHUNK + lz) * CHUNK + lx] = id; };
 		const get = (lx, y, lz) => blocks[(y * CHUNK + lz) * CHUNK + lx];
@@ -135,7 +144,8 @@ class WorldGen {
 				const caveTop = underwater ? h - 8 : h + 1;
 				for (let y = 5; y < caveTop; y++) {
 					if (get(lx, y, lz) !== stone && get(lx, y, lz) !== dirt && get(lx, y, lz) !== sand && get(lx, y, lz) !== grass) continue;
-					if (this.isCave(x, y, z)) set(lx, y, lz, 0);
+					// the deepest caves are flooded with lava
+					if (this.isCave(x, y, z)) set(lx, y, lz, y <= LAVA_LEVEL ? lava : 0);
 				}
 				// heal the surface if a cave carved through it: exposed dirt becomes
 				// grass again so the world doesn't show raw dirt pits
@@ -152,29 +162,60 @@ class WorldGen {
 			}
 		}
 
+		this.placeDeepslate(blocks, cx * CHUNK, cz * CHUNK);
 		this.placeOres(blocks, rng);
 		world.applyPending(cx, cz, blocks);
 		this.decorate(world, cx, cz, blocks, rng);
 
-		// cave mushrooms (on any cave floor)
+		// cave mushrooms (on any cave floor, stone or deepslate)
 		for (let i = 0; i < 14; i++) {
 			const lx = rng.int(16), lz = rng.int(16);
 			const x = cx * CHUNK + lx, z = cz * CHUNK + lz;
 			const h = this.heightAt(x, z);
 			const y = 6 + rng.int(Math.max(1, h - 12));
 			const below = get(lx, y - 1, lz), at = get(lx, y, lz);
-			if (at === 0 && (below === stone || below === dirt)) {
+			if (at === 0 && (below === stone || below === dirt || below === deep || below === tuff)) {
 				set(lx, y, lz, rng.chance(0.7) ? blkId('mushroom_brown') : blkId('mushroom_red'));
 			}
 		}
 		chunk.generated = true;
+		// caves and lava pockets exist before the structures that dig through them
+		Structures.applyUnderground(this, world, cx, cz, blocks);
 		// villages last, so their foundations and cleared rooms win over terrain and plants
 		this.applyVillage(world, cx, cz, blocks);
+		// ... and surface structures after the villages, on ground the villages left alone
+		Structures.applySurface(this, world, cx, cz, blocks);
 		return chunk;
 	}
 
+	/** The deepslate layer: below y≈15 stone gives way to deepslate along a wavy, dithered
+	    boundary, with lenses of tuff scattered through the transition. */
+	placeDeepslate(blocks, ox, oz) {
+		const stone = blkId('stone'), deep = blkId('deepslate'), tuff = blkId('tuff');
+		const span = DEEPSLATE_TOP - DEEPSLATE_FULL + 2;
+		for (let lx = 0; lx < CHUNK; lx++) {
+			for (let lz = 0; lz < CHUNK; lz++) {
+				const x = ox + lx, z = oz + lz;
+				for (let y = 1; y <= DEEPSLATE_TOP + 1; y++) {
+					const i = (y * CHUNK + lz) * CHUNK + lx;
+					if (blocks[i] !== stone) continue;
+					if (y <= DEEPSLATE_FULL - 3) { blocks[i] = deep; continue; }
+					const n = noise3(x * 0.07, y * 0.11, z * 0.07, this.sDeep);
+					const edge = DEEPSLATE_FULL + (n - 0.5) * span + (hash3i(x, y, z, this.seed + 991) - 0.5) * 1.6;
+					if (y <= edge) blocks[i] = deep;
+				}
+				for (let y = 3; y <= DEEPSLATE_TOP + 3; y++) {
+					const i = (y * CHUNK + lz) * CHUNK + lx;
+					const b = blocks[i];
+					if (b !== stone && b !== deep) continue;
+					if (noise3(x * 0.075 + 31.7, y * 0.09, z * 0.075 - 12.3, this.sTuff) > 0.74) blocks[i] = tuff;
+				}
+			}
+		}
+	}
+
 	placeOres(blocks, rng) {
-		const stone = blkId('stone');
+		const stone = blkId('stone'), deep = blkId('deepslate');
 		const veins = [
 			['coal_ore', 14, 6, WORLD_H - 22, 12],
 			['copper_ore', 9, 4, 46, 7],
@@ -188,12 +229,16 @@ class WorldGen {
 		const get = (lx, y, lz) => blocks[(y * CHUNK + lz) * CHUNK + lx];
 		const set = (lx, y, lz, id) => { blocks[(y * CHUNK + lz) * CHUNK + lx] = id; };
 		for (const [name, tries, yMin, yMax, size] of veins) {
-			const id = blkId(name);
+			const id = blkId(name), dsId = blkId('deepslate_' + name);
 			for (let t = 0; t < tries; t++) {
 				let x = rng.int(16), z = rng.int(16), y = yMin + rng.int(Math.max(1, yMax - yMin));
 				const n = size + rng.int(Math.max(1, size - 1));
 				for (let s = 0; s < n; s++) {
-					if (x >= 0 && x < 16 && z >= 0 && z < 16 && y > 2 && y < WORLD_H - 2 && get(x, y, z) === stone) set(x, y, z, id);
+					if (x >= 0 && x < 16 && z >= 0 && z < 16 && y > 2 && y < WORLD_H - 2) {
+						const cur = get(x, y, z);   // veins in the deepslate layer become deepslate ores
+						if (cur === stone) set(x, y, z, id);
+						else if (cur === deep) set(x, y, z, dsId);
+					}
 					x += rng.int(3) - 1; y += rng.int(3) - 1; z += rng.int(3) - 1;
 				}
 			}
@@ -209,9 +254,10 @@ class WorldGen {
 		const cane = blkId('sugar_cane'), cactusB = blkId('cactus');
 		const get = (lx, y, lz) => blocks[(y * CHUNK + lz) * CHUNK + lx];
 
-		// villages: keep trees off the whole clearing and plants off paths / buildings
+		// villages: keep trees off the whole clearing and plants off paths / buildings.
+		// Surface structures level their own ground, so nothing may grow there either.
 		const village = this.villageForBlock(cx * CHUNK + 8, cz * CHUNK + 8);
-		const blocked = (x, z, tree) => (village ? this.villageBlocked(x, z, tree) : false);
+		const blocked = (x, z, tree) => (village ? this.villageBlocked(x, z, tree) : false) || Structures.blocked(this, x, z, tree);
 
 		/** The real surface after caves: top solid block y, scanning the actual blocks. */
 		const topSolid = (lx, lz, fromY) => {
@@ -372,16 +418,18 @@ class WorldGen {
 		const oz = cz * CHUNK + 2 + rng.int(Math.max(1, 12 - d));
 		const oy = 6 + rng.int(26);
 		if (oy + hh >= WORLD_H - 4) return;
-		// only in solid stone areas
+		// only in solid rock (stone, or deepslate and tuff further down)
 		const local = (x, y, z) => {
 			const lx = x - cx * CHUNK, lz = z - cz * CHUNK;
 			if (lx < 0 || lx > 15 || lz < 0 || lz > 15 || y < 0 || y >= WORLD_H) return null;
 			return blocks[(y * CHUNK + lz) * CHUNK + lx];
 		};
+		const stone = blkId('stone'), deep = blkId('deepslate'), tuff = blkId('tuff');
+		const isRock = (b) => b === stone || b === deep || b === tuff;
 		let solidCount = 0;
 		for (let dx = -1; dx <= w; dx++) for (let dz = -1; dz <= d; dz++) for (let dy = -1; dy <= hh; dy++) {
 			const b = local(ox + dx, oy + dy, oz + dz);
-			if (b === null || b !== blkId('stone')) { solidCount -= 5; } else solidCount++;
+			if (b === null || !isRock(b)) { solidCount -= 5; } else solidCount++;
 		}
 		if (solidCount < (w * d * hh) / 2) return;
 		const cobble = blkId('cobble'), mossy = blkId('mossy_cobble');
@@ -390,9 +438,10 @@ class WorldGen {
 			const id = edge ? (rng.chance(0.4) ? mossy : cobble) : 0;
 			setW(ox + dx, oy + dy, oz + dz, id);
 		}
-		// spawner in the middle
+		// spawner in the middle: zombies, skeletons or spiders
+		const kind = rng.pick(['zombie', 'zombie', 'skeleton', 'spider']);
 		setW(ox + (w >> 1), oy, oz + (d >> 1), blkId('spawner'));
-		world.setSpawner(ox + (w >> 1), oy, oz + (d >> 1), 'zombie');
+		world.setSpawner(ox + (w >> 1), oy, oz + (d >> 1), kind);
 		// 1-2 loot chests against the wall
 		const nChests = 1 + (rng.chance(0.4) ? 1 : 0);
 		for (let i = 0; i < nChests; i++) {
@@ -790,19 +839,7 @@ class WorldGen {
 			setRaw(lx, y, lz, pathId);
 			for (let yy = y + 1; yy <= y + 3; yy++) setRaw(lx, yy, lz, air);
 		}
-		for (const [x, y, z, name, meta, tag, loot] of v.writes) {
-			if (!inside(x, z)) continue;
-			const lx = x & 15, lz = z & 15;
-			const id = blkId(name);
-			setRaw(lx, y, lz, id);
-			if (meta) world.meta.set(bkey(x, y, z), { ...meta });
-			// containers get their contents once per generation, unless the player already changed that block
-			const key = bkey(x, y, z);
-			if (tag && !world.edits.has(key)) {
-				if (tag === 'chest') world.setChestLoot(x, y, z, loot);
-				else if (tag === 'furnace' && !world.entities.has(key)) world.entities.set(key, world.makeEntity(B.list[id], x, y, z));
-			}
-		}
+		Structures.applyWrites(world, cx, cz, blocks, v.writes);
 		// lamp posts last, so they stand on the finished terraces instead of being
 		// buried or cut away by them
 		for (const [x, z] of v.lamps) {

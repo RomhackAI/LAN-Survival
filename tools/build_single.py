@@ -14,7 +14,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 SCRIPTS = [
     "js/three.min.js", "js/rng.js", "js/blocks.js", "js/textures.js",
-    "js/items.js", "js/worldgen.js", "js/world.js", "js/mesher.js",
+    "js/items.js", "js/worldgen.js", "js/structures.js", "js/world.js", "js/mesher.js",
     "js/crafting.js", "js/sfx.js", "js/player.js", "js/drops.js",
     "js/effects.js", "js/daynight.js", "js/projectiles.js", "js/mobs.js",
     "js/save.js", "js/ui.js", "js/main.js",

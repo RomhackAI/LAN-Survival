@@ -146,6 +146,64 @@ regBlock({ name: 'tnt', label: 'TNT', tiles: { top: 'tnt_top', side: 'tnt_side',
 regBlock({ name: 'spawner', label: 'Monster Spawner', tiles: { all: 'spawner' }, opaque: false, tool: 'pickaxe', hardness: 5.0, minTier: 0, dropSelf: false, entity: true, mat: 'iron' });
 regBlock({ name: 'water', label: 'Water', tiles: { all: 'water' }, shape: 'liquid', opaque: false, solid: false, lightFilter: 3, hardness: -1, replaceable: true, fluid: true, dropSelf: false, mat: 'water' });
 
+/* ================================================================ added later
+   Saved worlds store block ids as numbers, so every block that existed before
+   must keep its id: new blocks are ONLY ever appended here, at the end.
+   Extra def fields used below: lava (fluid kind), plate (pressure plate),
+   web (cobweb), noSway (cross shape that does not wave), blastProof, portal. */
+
+/* ---- the deepslate layer at the bottom of the world */
+regBlock({ name: 'deepslate', label: 'Deepslate', tiles: { top: 'deepslate_top', side: 'deepslate', bottom: 'deepslate_top' }, tool: 'pickaxe', hardness: 3.0, minTier: 0, drops: [{ item: 'cobbled_deepslate' }] });
+regBlock({ name: 'cobbled_deepslate', label: 'Cobbled Deepslate', tiles: { all: 'cobbled_deepslate' }, tool: 'pickaxe', hardness: 3.5, minTier: 0 });
+regBlock({ name: 'polished_deepslate', label: 'Polished Deepslate', tiles: { all: 'polished_deepslate' }, tool: 'pickaxe', hardness: 3.5, minTier: 0 });
+regBlock({ name: 'deepslate_bricks', label: 'Deepslate Bricks', tiles: { all: 'deepslate_bricks' }, tool: 'pickaxe', hardness: 3.5, minTier: 0 });
+regBlock({ name: 'deepslate_tiles', label: 'Deepslate Tiles', tiles: { all: 'deepslate_tiles' }, tool: 'pickaxe', hardness: 3.5, minTier: 0 });
+regBlock({ name: 'chiseled_deepslate', label: 'Chiseled Deepslate', tiles: { all: 'chiseled_deepslate' }, tool: 'pickaxe', hardness: 3.5, minTier: 0 });
+regBlock({ name: 'reinforced_deepslate', label: 'Reinforced Deepslate', tiles: { all: 'reinforced_deepslate' }, hardness: -1, dropSelf: false, blastProof: true });
+regBlock({ name: 'tuff', label: 'Tuff', tiles: { all: 'tuff' }, tool: 'pickaxe', hardness: 1.5, minTier: 0 });
+regBlock({ name: 'polished_tuff', label: 'Polished Tuff', tiles: { all: 'polished_tuff' }, tool: 'pickaxe', hardness: 1.5, minTier: 0 });
+regBlock({ name: 'tuff_bricks', label: 'Tuff Bricks', tiles: { all: 'tuff_bricks' }, tool: 'pickaxe', hardness: 1.5, minTier: 0 });
+regBlock({ name: 'mossy_stone_bricks', label: 'Mossy Stone Bricks', tiles: { all: 'stonebricks_mossy' }, tool: 'pickaxe', hardness: 1.5, minTier: 0 });
+// slabs and stairs for the new stone families (they reuse the parent's texture)
+for (const [n, tile, hardness] of [
+	['deepslate', 'deepslate', 3.0], ['cobbled_deepslate', 'cobbled_deepslate', 3.5], ['polished_deepslate', 'polished_deepslate', 3.5],
+	['deepslate_brick', 'deepslate_bricks', 3.5], ['deepslate_tile', 'deepslate_tiles', 3.5], ['tuff', 'tuff', 1.5],
+	['tuff_brick', 'tuff_bricks', 1.5], ['sandstone', 'sandstone_side', 0.8],
+]) {
+	regBlock({ name: n + '_slab', label: cap(n) + ' Slab', tiles: { all: tile }, shape: 'slab', opaque: false, tool: 'pickaxe', hardness, minTier: 0 });
+	regBlock({ name: n + '_stairs', label: cap(n) + ' Stairs', tiles: { all: tile }, shape: 'stairs', opaque: false, tool: 'pickaxe', hardness, minTier: 0 });
+}
+// the same ores, embedded in deepslate: harder, and they light the deep caves
+for (const ore of ['coal', 'copper', 'iron', 'gold', 'lapis', 'redstone', 'diamond', 'emerald']) {
+	const base = B.map[ore + '_ore'];
+	regBlock({ name: 'deepslate_' + ore + '_ore', label: 'Deepslate ' + base.label, tiles: { all: 'deepslate_' + ore + '_ore' }, tool: 'pickaxe', hardness: 4.5, minTier: base.minTier, drops: base.drops });
+}
+
+/* ---- desert building stone */
+regBlock({ name: 'cut_sandstone', label: 'Cut Sandstone', tiles: { top: 'sandstone_top', side: 'cut_sandstone', bottom: 'sandstone_top' }, tool: 'pickaxe', hardness: 0.8, minTier: 0 });
+regBlock({ name: 'chiseled_sandstone', label: 'Chiseled Sandstone', tiles: { top: 'sandstone_top', side: 'chiseled_sandstone', bottom: 'sandstone_top' }, tool: 'pickaxe', hardness: 0.8, minTier: 0 });
+regBlock({ name: 'smooth_sandstone', label: 'Smooth Sandstone', tiles: { all: 'smooth_sandstone' }, tool: 'pickaxe', hardness: 2.0, minTier: 0 });
+regBlock({ name: 'orange_terracotta', label: 'Orange Terracotta', tiles: { all: 'orange_terracotta' }, tool: 'pickaxe', hardness: 1.25, minTier: 0 });
+regBlock({ name: 'blue_terracotta', label: 'Blue Terracotta', tiles: { all: 'blue_terracotta' }, tool: 'pickaxe', hardness: 1.25, minTier: 0 });
+
+/* ---- the nether, as far as ruined portals brought it here */
+regBlock({ name: 'netherrack', label: 'Netherrack', tiles: { all: 'netherrack' }, tool: 'pickaxe', hardness: 0.4, minTier: 0 });
+regBlock({ name: 'magma_block', label: 'Magma Block', tiles: { all: 'magma' }, tool: 'pickaxe', hardness: 0.5, minTier: 0, lightEmit: 3, hurts: true });
+regBlock({ name: 'crying_obsidian', label: 'Crying Obsidian', tiles: { all: 'crying_obsidian' }, tool: 'pickaxe', hardness: 50, minTier: 3, lightEmit: 10 });
+regBlock({ name: 'lava', label: 'Lava', tiles: { all: 'lava' }, shape: 'liquid', opaque: false, solid: false, lightFilter: 15, lightEmit: 15, hardness: -1, replaceable: true, fluid: true, lava: true, dropSelf: false, mat: 'lava' });
+
+/* ---- traps, cages and cobwebs */
+// plates and carpets are flat (1/16 high) and walkable: no collision box, so you never have to jump onto one
+regBlock({ name: 'stone_pressure_plate', label: 'Stone Pressure Plate', shape: 'flat', tiles: { all: 'pressure_plate' }, opaque: false, solid: false, boxes: [], tool: 'pickaxe', hardness: 0.5, minTier: 0, plate: true, entity: true, support: 'floor' });
+regBlock({ name: 'white_carpet', label: 'White Carpet', shape: 'flat', tiles: { all: 'white_carpet' }, opaque: false, solid: false, boxes: [], hardness: 0.1, mat: 'wool', support: 'floor' });
+regBlock({ name: 'iron_bars', label: 'Iron Bars', shape: 'bars', tiles: { all: 'iron_bars' }, opaque: false, tool: 'pickaxe', hardness: 5.0, minTier: 0, mat: 'iron', boxes: [[0.375, 0, 0.375, 0.625, 1, 0.625]] });
+regBlock({ name: 'cobweb', label: 'Cobweb', shape: 'cross', noSway: true, tiles: { all: 'cobweb' }, opaque: false, solid: false, hardness: 1.0, mat: 'plant', dropSelf: false, drops: [], web: true });
+
+/* ---- the end portal (strongholds) */
+regBlock({ name: 'end_portal_frame', label: 'End Portal Frame', tiles: { top: 'end_frame_top', side: 'end_frame_side', bottom: 'end_frame_bottom' }, hardness: -1, dropSelf: false, frame: true });
+regBlock({ name: 'end_portal_frame_eye', label: 'End Portal Frame', tiles: { top: 'end_frame_eye_top', side: 'end_frame_side', bottom: 'end_frame_bottom' }, hardness: -1, dropSelf: false, frame: true, lightEmit: 3 });
+regBlock({ name: 'end_portal', label: 'End Portal', shape: 'flat', tiles: { all: 'end_portal' }, opaque: false, solid: false, boxes: [], lightEmit: 15, hardness: -1, dropSelf: false, portal: 'end' });
+
 /* ------------------------------------------------------------------ derived lookups (hot paths) */
 const N_BLOCKS = B.list.length;
 const OPAQUE = new Uint8Array(N_BLOCKS);
@@ -169,7 +227,10 @@ function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' 
 /** Roll drops for a broken block. tool: {tool:'pickaxe', tier:2} | null. */
 function blockDrops(id, rng, tool) {
 	const d = B.list[id];
-	if (!d || !d.drops) {
+	if (!d) return [];
+	// stone, ores, deepslate... give nothing without a pickaxe of the required tier
+	if (d.minTier >= 0 && !toolOk(d, tool)) return [];
+	if (!d.drops) {
 		if (d && d.dropSelf && toolOk(d, tool)) return [{ item: d.name, count: 1 }];
 		return [];
 	}

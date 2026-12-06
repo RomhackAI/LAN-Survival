@@ -155,6 +155,26 @@ R('lantern', 1, [[G.IRON, G.IRON, G.IRON], [G.IRON, 'torch', G.IRON], [G.IRON, G
 RS('snowball', 4, ['snow_block']);
 RS('snow_block', 1, ['snowball', 'snowball', 'snowball', 'snowball']);
 
+// deepslate & tuff (the stone at the bottom of the world), desert building stone, traps
+RS('cobbled_deepslate', 1, ['deepslate']);
+R('polished_deepslate', 4, [['cobbled_deepslate', 'cobbled_deepslate'], ['cobbled_deepslate', 'cobbled_deepslate']]);
+R('deepslate_bricks', 4, [['deepslate', 'deepslate'], ['deepslate', 'deepslate']]);
+R('deepslate_tiles', 4, [['polished_deepslate', 'polished_deepslate'], ['polished_deepslate', 'polished_deepslate']]);
+RS('chiseled_deepslate', 1, ['deepslate_slab', 'deepslate_slab']);
+R('polished_tuff', 4, [['tuff', 'tuff'], ['tuff', 'tuff']]);
+R('tuff_bricks', 4, [['polished_tuff', 'polished_tuff'], ['polished_tuff', 'polished_tuff']]);
+R('cut_sandstone', 4, [['sandstone', 'sandstone'], ['sandstone', 'sandstone']]);
+RS('chiseled_sandstone', 1, ['cut_sandstone', 'cut_sandstone']);
+for (const base of ['deepslate', 'cobbled_deepslate', 'polished_deepslate', 'deepslate_brick', 'deepslate_tile', 'tuff', 'tuff_brick', 'sandstone']) {
+	const full = base.endsWith('_brick') || base.endsWith('_tile') ? base + 's' : base;   // bricks & tiles come in plural
+	R(base + '_slab', 6, [[full, full, full]]);
+	R(base + '_stairs', 4, [[full, null, null], [full, full, null], [full, full, full]]);
+}
+R('stone_pressure_plate', 1, [['stone'], ['stone']]);
+R('iron_bars', 16, [[G.IRON, G.IRON, G.IRON], [G.IRON, G.IRON, G.IRON]]);
+R('white_carpet', 3, [['wool_white', 'wool_white', 'wool_white']]);
+RS('eye_of_ender', 1, ['ender_pearl', 'gunpowder']);
+
 // storage blocks
 RS('iron_block', 1, [G.IRON, G.IRON, G.IRON, G.IRON, G.IRON, G.IRON, G.IRON, G.IRON, G.IRON]);
 RS('gold_block', 1, [G.GOLD, G.GOLD, G.GOLD, G.GOLD, G.GOLD, G.GOLD, G.GOLD, G.GOLD, G.GOLD]);
@@ -288,6 +308,7 @@ const SMELT = {
 	chicken_raw: 'cooked_chicken', rabbit_raw: 'cooked_rabbit',
 	fish: 'cooked_fish', salmon: 'cooked_salmon', potato: 'baked_potato',
 	stone_bricks: 'cracked_stone_bricks', cactus: 'dye_green',
+	cobbled_deepslate: 'deepslate', sandstone: 'smooth_sandstone',
 };
 const FOOD_SMELT = new Set(['porkchop', 'beef', 'mutton', 'chicken_raw', 'rabbit_raw', 'fish', 'salmon', 'potato']);
 const ORE_SMELT = new Set(['iron_ore', 'gold_ore', 'copper_ore']);

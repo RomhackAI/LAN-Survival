@@ -181,7 +181,9 @@ function explode(world, drops, player, mobs, x, y, z, power, breakBlocks) {
 			const id = world.getBlock(bx, by, bz);
 			if (id === 0) continue;
 			const def = B.list[id];
-			if (!def || def.hardness < 0 || def.name === 'obsidian' || def.name === 'bedrock') continue;
+			if (!def || def.hardness < 0 || def.name === 'obsidian' || def.name === 'bedrock' || def.blastProof) continue;
+			// TNT caught in a blast goes off a moment later (chain reaction)
+			if (def.name === 'tnt' && world.onTntChain) { world.onTntChain(bx, by, bz); continue; }
 			// edge falloff: more likely to survive at the rim
 			if (Math.random() < dist / radius * 0.55) continue;
 			destroyed.push([bx, by, bz, id]);
@@ -189,7 +191,7 @@ function explode(world, drops, player, mobs, x, y, z, power, breakBlocks) {
 		for (const [bx, by, bz, id] of destroyed) {
 			world.setBlock(bx, by, bz, 0);
 			if (Math.random() < 0.28) {
-				const dropsArr = blockDrops(id, world.rng, null);
+				const dropsArr = blockDrops(id, world.rng, { tool: 'pickaxe', tier: 3 });
 				for (const dp of dropsArr) drops.spawn(bx + 0.5, by + 0.5, bz + 0.5, { id: dp.item, count: dp.count, dur: item(dp.item)?.maxDur || 0 });
 			}
 		}

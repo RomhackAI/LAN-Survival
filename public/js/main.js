@@ -23,7 +23,7 @@ class Game {
 		this.placeCd = 0;
 		this.eatT = 0;
 		this.bowCharge = -1;
-		this.lastHeld = null;
+		this.lastHeld = Symbol('none');   // force the (empty) hand to be built on the first frame
 		this.swingT = 1;
 		this.lastHp = 20;
 		this.shakeT = 0;
@@ -243,12 +243,28 @@ class Game {
 			UI.toast(type === 'storm' ? 'A thunderstorm rolls in...' : 'It starts to rain...');
 		};
 		this.world.onSpawnerTrigger = (x, y, z, kind) => {
+			const type = MOB_DEFS[kind] ? kind : 'zombie';   // dungeons hold zombies, skeletons or spiders; mineshafts cave spiders
 			if (this.mobs.nearCount(x, z, 9) < 5) {
 				for (let i = 0; i < 2; i++) {
 					const a = Math.random() * Math.PI * 2;
-					this.mobs.spawn('zombie', x + Math.cos(a) * 2.5, y + 1, z + Math.sin(a) * 2.5);
+					this.mobs.spawn(type, x + Math.cos(a) * 2.5, y + 1, z + Math.sin(a) * 2.5);
 				}
 			}
+		};
+		// a pressure plate sets off any TNT hidden right below it
+		this.world.onPlatePress = (x, y, z) => {
+			Sfx.play('click', 1);
+			for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (let dy = -2; dy <= -1; dy++) {
+				if (this.world.getBlock(x + dx, y + dy, z + dz) === blkId('tnt')) this.projectiles.igniteTnt(x + dx, y + dy, z + dz, this.world, 0.5 + Math.random());
+			}
+		};
+		// TNT caught in an explosion goes off a moment later
+		this.world.onTntChain = (x, y, z) => this.projectiles.igniteTnt(x, y, z, this.world, 0.25 + Math.random() * 0.5);
+		this.world.onLavaHarden = (x, y, z) => {
+			const p = this.player.pos;
+			if (Math.hypot(x - p.x, z - p.z) > 24) return;
+			Sfx.play('sizzle', 0.8);
+			this.effects.burst(x + 0.5, y + 0.8, z + 0.5, [210, 210, 220], 8, 1.5, 2.5);
 		};
 
 		let saveData = opts.save || null;
@@ -293,8 +309,11 @@ class Game {
 		this.world.saveDirty = false;
 		if (this.spawnVillage) {
 			UI.toast('You wake up beside a village. Right-click a villager to trade.');
+			this.spawnVillage.found = true;
 			this.spawnVillage = null;
 		}
+		this.playTime = 0;
+		this._portalLock = false;
 	}
 
 	findGround(x, z, fromY) {
@@ -551,8 +570,19 @@ class Game {
 
 	blockInteract(hit, held) {
 		const def = B.list[hit.id];
-		if (!def || !def.interact) return false;
+		if (!def) return false;
 		const w = this.world;
+		// an eye of ender dropped into a frame fills it; the twelfth opens the portal
+		if (def.frame) {
+			if (!held || held.id !== 'eye_of_ender' || def.name === 'end_portal_frame_eye') return false;
+			w.setBlock(hit.x, hit.y, hit.z, blkId('end_portal_frame_eye'));
+			this.consumeHeld();
+			Sfx.play('pop', 1);
+			this.effects.burst(hit.x + 0.5, hit.y + 1.1, hit.z + 0.5, [150, 240, 190], 8, 1.5, 1.5, { g: -1, life: 0.9 });
+			this.checkEndPortal(hit.x, hit.z);
+			return true;
+		}
+		if (!def.interact) return false;
 		const key = bkey(hit.x, hit.y, hit.z);
 		switch (def.interact) {
 			case 'crafting':
@@ -613,6 +643,41 @@ class Game {
 				return false;
 		}
 		return false;
+	}
+
+	/** If all twelve frames of this stronghold's portal hold an eye, open it. */
+	checkEndPortal(x, z) {
+		const w = this.world;
+		const sh = w.gen.getStronghold(Math.floor(x / STRONGHOLD_REGION), Math.floor(z / STRONGHOLD_REGION));
+		if (!sh || !sh.portal || sh.portal.open) return;
+		const P = sh.portal;
+		for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) {
+			const m = Math.max(Math.abs(a), Math.abs(b));
+			if (m !== 2 || (Math.abs(a) === 2 && Math.abs(b) === 2)) continue;   // the ring of twelve, corners excepted
+			if (w.getBlock(P.x + a, P.y, P.z + b) !== blkId('end_portal_frame_eye')) return;
+		}
+		P.open = true;
+		for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) w.setBlock(P.x + a, P.y, P.z + b, blkId('end_portal'));
+		Sfx.play('levelup', 1);
+		UI.toast('The end portal opens with a sigh of ancient air.');
+	}
+
+	/** Standing on an open end portal. It is the one way back home this world knows. */
+	updateEndPortal() {
+		const p = this.player, w = this.world;
+		if (this._portalLock || p.dead || !w.readyAround(p.pos.x, p.pos.z)) return;
+		const id = w.getBlock(Math.floor(p.pos.x), Math.floor(p.pos.y + 0.05), Math.floor(p.pos.z));
+		if (id !== blkId('end_portal')) return;
+		this._portalLock = true;
+		Sfx.play('teleport', 1);
+		this.effects.burst(p.pos.x, p.pos.y + 1, p.pos.z, [150, 240, 200], 24, 3, 3, { g: -1, life: 1.2 });
+		UI.sleepFade(() => {
+			const s = p.spawn;
+			p.body.pos.x = s.x; p.body.pos.z = s.z; p.body.vel = { x: 0, y: 0, z: 0 };
+			p.body.pos.y = this.findGround(Math.floor(s.x), Math.floor(s.z), Math.floor(s.y) + 8) + 0.01;
+			UI.toast('The ancient portal carries you home.');
+			setTimeout(() => { this._portalLock = false; }, 2000);
+		});
 	}
 
 	trySleep(hit) {
@@ -684,30 +749,19 @@ class Game {
 			}
 			return;
 		}
-		// buckets
+		// buckets: fill from either fluid, pour either fluid
 		if (held.id === 'bucket') {
 			const hit = this.rayBlock(true);
 			if (hit && B.list[hit.id].fluid) {
 				w.setBlock(hit.x, hit.y, hit.z, 0);
-				this.player.inv.set(this.player.selected, { id: 'water_bucket', count: 1, dur: 0 });
-				Sfx.play('splash', 1);
+				this.player.inv.set(this.player.selected, { id: B.list[hit.id].lava ? 'lava_bucket' : 'water_bucket', count: 1, dur: 0 });
+				Sfx.play('splash', B.list[hit.id].lava ? 0.6 : 1);
 				this._lastStatsChanged = true;
 			}
 			return;
 		}
-		if (held.id === 'water_bucket') {
-			const hit = this.rayBlock(false);
-			if (hit) {
-				const t = this.placementTarget(hit);
-				if (t) {
-					w.setBlock(t.x, t.y, t.z, blkId('water'));
-					this.waterQueuePush(t);
-					if (!this.player.isCreative()) this.player.inv.set(this.player.selected, { id: 'bucket', count: 1, dur: 0 });
-					Sfx.play('splash', 1);
-				}
-			}
-			return;
-		}
+		if (held.id === 'water_bucket') { this.pourBucket('water'); return; }
+		if (held.id === 'lava_bucket') { this.pourBucket('lava'); return; }
 		// bow / crossbow
 		if (held.id === 'bow' || held.id === 'crossbow') {
 			if (this.player.inv.count('arrow') > 0 || this.player.isCreative()) this.bowCharge = 0;
@@ -719,6 +773,22 @@ class Game {
 			this.projectiles.spawnBall(ptype, eye.x + dir.x * 0.4, eye.y, eye.z + dir.z * 0.4, dir, 20, 'player');
 			this.consumeHeld();
 			Sfx.play('bow', 0.7);
+			return;
+		}
+		// an eye of ender rises and flies toward the nearest stronghold's portal room
+		if (held.id === 'eye_of_ender') {
+			const sh = w.gen.nearestStronghold(eye.x, eye.z, 1600);
+			const target = sh && sh.portal ? { x: sh.portal.x + 0.5, y: Math.min(WORLD_H - 6, sh.y + 14), z: sh.portal.z + 0.5 } : null;
+			const dist = target ? Math.hypot(target.x - eye.x, target.z - eye.z) : 0;
+			this.projectiles.spawnBall('eye', eye.x + dir.x * 0.4, eye.y, eye.z + dir.z * 0.4, dir, 6, 'player', { target, flyT: target ? Math.min(5, 1 + dist / 9) : 0.6 });
+			this.consumeHeld();
+			Sfx.play('teleport', 0.6);
+			if (!target) UI.toast('The eye flies up... and falls back. No stronghold answers.');
+			else {
+				const compass = ['south', 'east', 'north', 'west'][Math.round(((Math.atan2(target.x - eye.x, target.z - eye.z) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI / 2)) % 4];
+				const far = dist > 40 ? ` The stronghold lies some ${Math.round(dist / 10) * 10} blocks ${compass}.` : ' It hovers right here - dig down!';
+				UI.toast('The eye pulls ' + compass + '.' + far);
+			}
 			return;
 		}
 		// fishing rod
@@ -741,6 +811,18 @@ class Game {
 	}
 
 	waterQueuePush(t) { this.world.waterQueue.push([t.x, t.y, t.z, 0]); }
+
+	/** Empty a bucket of water or lava where the player is looking. */
+	pourBucket(kind) {
+		const w = this.world, hit = this.rayBlock(false);
+		if (!hit) return;
+		const t = this.placementTarget(hit);
+		if (!t) return;
+		w.setBlock(t.x, t.y, t.z, blkId(kind));
+		(kind === 'lava' ? w.lavaQueue : w.waterQueue).push([t.x, t.y, t.z, 0]);
+		if (!this.player.isCreative()) this.player.inv.set(this.player.selected, { id: 'bucket', count: 1, dur: 0 });
+		Sfx.play(kind === 'lava' ? 'sizzle' : 'splash', 1);
+	}
 
 	consumeHeld() {
 		if (this.player.isCreative()) return;
@@ -949,7 +1031,7 @@ class Game {
 		let speed = 1;
 		if (tool && def.tool && tool.kind === def.tool) speed = tool.speed;
 		else if (tool && tool.kind === 'sword' && (def.mat === 'plant' || def.name === 'wool')) speed = 5;
-		else if (tool && tool.kind === 'shears' && (def.name.startsWith('leaves') || def.name.startsWith('wool'))) speed = 8;
+		else if (tool && tool.kind === 'shears' && (def.name.startsWith('leaves') || def.name.startsWith('wool') || def.web)) speed = def.web ? 15 : 8;
 		let t = def.hardness * 1.5 / speed;
 		if (def.minTier >= 0 && !(tool && tool.kind === 'pickaxe' && tool.tier >= def.minTier)) t = def.hardness * 5;
 		return Math.max(0.05, t);
@@ -986,6 +1068,8 @@ class Game {
 			if (toolDef && toolDef.tool && toolDef.tool.kind === 'shears' && (def.name.startsWith('leaves'))) {
 				drops = [{ item: def.name, count: 1 }];
 			}
+			// a cobweb only gives up its string to a blade or shears
+			if (def.web && toolDef && toolDef.tool && (toolDef.tool.kind === 'sword' || toolDef.tool.kind === 'shears')) drops = [{ item: 'string', count: 1 }];
 			for (const d of drops) {
 				this.drops.spawn(x + 0.5, y + 0.4, z + 0.5, { id: d.item, count: d.count, dur: item(d.item)?.maxDur || 0 });
 			}
@@ -1158,12 +1242,21 @@ class Game {
 					this.heldMesh = mesh;
 				}
 			} else {
-				// bare arm
-				const arm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.45), new THREE.MeshBasicMaterial({ color: 0xd8a878 }));
-				arm.position.set(0.4, -0.36, -0.58);
-				arm.rotation.set(0.4, 0.2, 0);
+				// bare hand: a forearm rising from the lower right corner, each of its faces
+				// shaded like a block so it reads as an arm rather than a flat orange card
+				const skin = new THREE.Color(0xd8a878);
+				const shade = [0.8, 0.8, 1.0, 0.64, 0.93, 0.93];   // +x -x +y -y +z -z: the order of BoxGeometry's groups
+				const armMats = shade.map((k) => {
+					const m = new THREE.MeshBasicMaterial({ color: skin.clone().multiplyScalar(k) });
+					m.depthTest = false;
+					m.userData.base = skin.clone();
+					m.userData.k = k;
+					return m;
+				});
+				const arm = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.105, 0.4), armMats);
 				arm.renderOrder = 10;
-				arm.material.depthTest = false;
+				arm.userData.pose = { x: 0.47, y: -0.52, z: -0.64 };   // the hand swings about its own corner, not the item's
+				arm.userData.rotX = -1.15;
 				this.heldGroup.add(arm);
 				this.heldMesh = arm;
 			}
@@ -1171,21 +1264,23 @@ class Game {
 		// swing animation
 		if (this.swingT < 1) this.swingT += dt * 3.5;
 		const sw = Math.sin(Math.min(1, this.swingT) * Math.PI);
+		// items share one pose at the lower right; the bare hand has a corner of its own
+		const pose = (this.heldMesh && this.heldMesh.userData.pose) || { x: 0.44, y: -0.38, z: -0.72 };
 		if (this.heldMesh) {
-			this.heldMesh.position.set(0.44 - sw * 0.18, -0.38 - sw * 0.12, -0.72 + sw * 0.1);
-			this.heldMesh.rotation.x = -sw * 0.9;
+			this.heldMesh.position.set(pose.x - sw * 0.18, pose.y - sw * 0.12, pose.z + sw * 0.1);
+			this.heldMesh.rotation.x = (this.heldMesh.userData.rotX || 0) - sw * 0.9;
 		}
 		// bow charge
 		if (this.bowCharge >= 0) {
 			this.bowCharge = Math.min(1, this.bowCharge + dt);
-			if (this.heldMesh) this.heldMesh.position.x = 0.44 - this.bowCharge * 0.12;
+			if (this.heldMesh) this.heldMesh.position.x = pose.x - this.bowCharge * 0.12;
 		}
 		// eat wobble
 		if (this.eatT > 0 && this.heldMesh) {
-			this.heldMesh.position.x = 0.44 - Math.abs(Math.sin(this.eatT * 20)) * 0.1;
+			this.heldMesh.position.x = pose.x - Math.abs(Math.sin(this.eatT * 20)) * 0.1;
 		}
 		// held item brightness follows the world light around you
-		if (this.heldMesh && this.heldMesh.material.color) {
+		if (this.heldMesh) {
 			const e = this.player.eye();
 			const bx = Math.floor(e.x), by = Math.max(0, Math.floor(e.y)), bz = Math.floor(e.z);
 			const u = Mesher.uniforms();
@@ -1194,7 +1289,14 @@ class Game {
 			let b = Math.max(0.3, Math.max(sky, bl));
 			const held = this.player.heldStack();
 			if (held && (held.id === 'torch' || held.id === 'lantern')) b = 1.0;
-			this.heldMesh.material.color.setScalar(b);
+			// the hand keeps its skin colour and only darkens with the light
+			const mats = Array.isArray(this.heldMesh.material) ? this.heldMesh.material : [this.heldMesh.material];
+			for (const m of mats) {
+				if (!m || !m.color) continue;
+				const base = m.userData.base;
+				if (base) m.color.copy(base).multiplyScalar((m.userData.k || 1) * b);
+				else m.color.setScalar(b);
+			}
 		}
 	}
 
@@ -1299,9 +1401,16 @@ class Game {
 			const cp = this.camera.position;
 			under = w.isWater(cp.x, cp.y, cp.z);
 		}
-		UI.setUnderwater(under);
+		// ... and so does the lava fog
+		let inLava = p.body.headInLava;
+		if (this.cameraMode !== 0) inLava = w.getBlock(Math.floor(this.camera.position.x), Math.floor(this.camera.position.y), Math.floor(this.camera.position.z)) === blkId('lava');
+		UI.setUnderwater(under && !inLava);
+		UI.setInLava(inLava);
 		const u = Mesher.uniforms();
-		if (under) {
+		if (inLava) {
+			u.uFogNear.value = 0; u.uFogFar.value = 3;
+			u.uFogColor.value.setRGB(0.75, 0.22, 0.02);
+		} else if (under) {
 			u.uFogNear.value = 1; u.uFogFar.value = 14;
 			u.uFogColor.value.setRGB(0.1, 0.25, 0.5);
 		} else {
@@ -1337,6 +1446,26 @@ class Game {
 			this._lastStatsChanged = false;
 		}
 		UI.tick(dt);
+		// on fire: flames lick up from the bottom of the view and sparks drift past the camera
+		UI.setOnFire(p.fireT > 0 && !inLava);
+		if (p.fireT > 0 && Math.random() < dt * 14) {
+			const e = p.eye(), a = Math.random() * Math.PI * 2;
+			this.effects.burst(e.x + Math.cos(a) * 0.7, e.y - 0.9 + Math.random() * 0.5, e.z + Math.sin(a) * 0.7, Math.random() < 0.5 ? [255, 170, 50] : [255, 110, 20], 1, 0.4, 1.6, { g: -2, life: 0.7 });
+		}
+
+		// discovering a structure or a village for the first time
+		this._discTimer = (this._discTimer || 0) - dt;
+		if (this._discTimer <= 0) {
+			this._discTimer = 0.5;
+			let found = null;
+			if (this.playTime > 4) {
+				for (const v of w.gen.villagesNear(p.pos.x, p.pos.z, 34)) if (!v.found) { v.found = true; found = 'a village'; break; }
+				for (const st of Structures.discoverNear(w.gen, p.pos.x, p.pos.y, p.pos.z)) { st.found = true; found = found || STRUCTURE_INFO[st.type].title; }
+			}
+			if (found) { UI.toast('You discover ' + found + '.'); Sfx.play('levelup', 0.5); }
+		}
+		this.updateEndPortal();
+
 		// day & clock HUD + minimap
 		const dayText = `Day ${w.day || 1} · ${this.daynight.clockText()}`;
 		if (dayText !== this._dayText) { this._dayText = dayText; UI.setDayHud(dayText); }
@@ -1360,7 +1489,10 @@ class Game {
 				if (dx * dx + dz * dz > 1000) continue;   // within ~32 blocks
 				for (const [ex, ey, ez, kind] of c.emitters) {
 					if (spawned > 14) break;
-					if (Math.random() < 0.3) {
+					if (kind === 'lava') {
+						// lava is everywhere down deep: only the odd ember, so it does not snow sparks
+						if (Math.random() < 0.06) { this.effects.burst(ex + 0.5, ey + 0.95, ez + 0.5, [255, 150, 30], 1, 0.6, 2.2, { g: 5, life: 0.8 }); spawned++; }
+					} else if (Math.random() < 0.3) {
 						if (kind === 'flame') {
 							this.effects.burst(ex + 0.5, ey + 0.78, ez + 0.5, [255, 170, 60], 1, 0.18, 1.1, { g: -1, life: 0.55 });
 						} else {
@@ -1458,8 +1590,23 @@ class Game {
 			`chunk ${bx >> 4}, ${bz >> 4} | biome ${biome} | day ${w.day || 1}<br>` +
 			`light sky ${sky} block ${bl} | time ${this.daynight ? this.daynight.clockText() : '-'}${this.daynight && this.daynight.isNight() ? ' (night)' : ''}<br>` +
 			`chunks ${meshed} | mobs ${this.mobs ? this.mobs.mobs.length : 0} | drops ${this.drops ? this.drops.drops.length : 0}<br>` +
-			`mode ${this.player ? this.player.gameMode : '-'} | camera ${this.cameraMode === 0 ? 'first person' : "bird's eye"}`
+			`mode ${this.player ? this.player.gameMode : '-'} | camera ${this.cameraMode === 0 ? 'first person' : this.cameraMode === 1 ? "bird's eye" : 'third person'}<br>` +
+			this.debugStructures()
 		);
+	}
+
+	/** F3: the closest structure and how far away it is. */
+	debugStructures() {
+		if (!this.world || !this.player) return '';
+		const p = this.player.pos;
+		let best = null, bestD = Infinity;
+		for (const st of this.world.gen.structuresNear(p.x, p.z, 600)) {
+			const d = Math.hypot(st.cx - p.x, st.cz - p.z);
+			if (d < bestD) { bestD = d; best = st; }
+		}
+		if (!best) return 'no structure within 600 blocks';
+		const compass = ['S', 'E', 'N', 'W'][Math.round(((Math.atan2(best.cx - p.x, best.cz - p.z) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI / 2)) % 4];
+		return `nearest: ${STRUCTURE_INFO[best.type].title.replace(/^(a|an) /, '')} ${Math.round(bestD)} blocks ${compass} (${best.type === 'stronghold' || best.type === 'mineshaft' ? 'y ' + best.y : 'surface'})`;
 	}
 
 	onScreenChanged(name) {
@@ -1478,7 +1625,7 @@ window.addEventListener('load', () => {
 	UI.show('title');
 	UI.refreshWorlds();
 	// expose internals for debugging / testing (execute_script can't see lexical globals)
-	Object.assign(window, { B, I, RECIPES, UI, World, WorldGen, Player, Inv, Mesher, Sfx, Game, MOB_DEFS, Mob, MobManager, DropManager, Effects, DayNight, Projectiles, SaveDB, blk, blkId, item, blockDrops, matchRecipe, getSmeltResult, serializeWorld, deserializeWorld, CHUNK, WORLD_H, SEA, SOLID, OPAQUE, RNG, hash3i, noise2, fbm2, VILLAGER_TRADES, VILLAGER_TITLES, TileIndex, atlasCanvas, tileUV, tileUVByName });
+	Object.assign(window, { B, I, RECIPES, UI, World, WorldGen, Player, Inv, Mesher, Sfx, Game, MOB_DEFS, Mob, MobManager, DropManager, Effects, DayNight, Projectiles, SaveDB, blk, blkId, item, blockDrops, matchRecipe, getSmeltResult, serializeWorld, deserializeWorld, CHUNK, WORLD_H, SEA, SOLID, OPAQUE, RNG, hash3i, noise2, fbm2, VILLAGER_TRADES, VILLAGER_TITLES, TileIndex, atlasCanvas, tileUV, tileUVByName, Structures, STRUCTURE_INFO, LOOT, DEEPSLATE_TOP, LAVA_LEVEL, STRONGHOLD_REGION, SURFACE_REGION, MINESHAFT_REGION });
 });
 window.addEventListener('beforeunload', () => {
 	if (window.game && window.game.world) window.game.saveNow();

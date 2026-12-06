@@ -12,6 +12,7 @@ class Projectiles {
 	}
 
 	spawnArrow(x, y, z, dir, speed, damage, owner, opts) {
+		// opts.shooter: the mob that fired - an arrow must not hit the one holding the bow
 		const mesh = new THREE.Mesh(
 			new THREE.BoxGeometry(0.06, 0.06, 0.55),
 			new THREE.MeshBasicMaterial({ color: 0x8a6a3a })
@@ -23,18 +24,45 @@ class Projectiles {
 		this.list.push({
 			type: 'arrow', x, y, z, vx: dir.x * speed, vy: dir.y * speed, vz: dir.z * speed,
 			damage, owner, mesh, life: 0, stuck: false, pickup: !(opts && opts.noPickup),
+			shooter: opts ? opts.shooter : null, ownerType: opts && opts.shooter ? opts.shooter.type : undefined,
 		});
 	}
 
-	spawnBall(type, x, y, z, dir, speed, owner) {
-		const colors = { snowball: 0xf0f4fa, egg: 0xf0e8d8, potion: 0xc060d0, pearl: 0x1e6680 };
-		const geo = type === 'pearl' ? new THREE.SphereGeometry(0.16, 8, 6) : new THREE.SphereGeometry(0.12, 6, 5);
+	spawnBall(type, x, y, z, dir, speed, owner, opts) {
+		const colors = { snowball: 0xf0f4fa, egg: 0xf0e8d8, potion: 0xc060d0, pearl: 0x1e6680, eye: 0x3fa890 };
+		const geo = type === 'pearl' || type === 'eye' ? new THREE.SphereGeometry(0.16, 8, 6) : new THREE.SphereGeometry(0.12, 6, 5);
 		const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: colors[type] || 0xffffff }));
 		this.group.add(mesh);
 		this.list.push({
 			type, x, y, z, vx: dir.x * speed, vy: dir.y * speed, vz: dir.z * speed,
-			damage: type === 'snowball' ? 0 : 0, owner, mesh, life: 0,
+			damage: 0, owner, mesh, life: 0,
+			target: opts ? opts.target : null, flyT: opts ? opts.flyT : 0,   // eye of ender: where to fly and for how long
 		});
+	}
+
+	/** An eye of endner rises, homes toward its stronghold for a while, then sinks back
+	    down - usually in one piece, ready to be thrown again from where it landed. */
+	updateEye(i, p, dt, drops, effects) {
+		if (p.target && p.life < p.flyT) {
+			const dx = p.target.x - p.x, dz = p.target.z - p.z, d = Math.hypot(dx, dz) || 1;
+			p.vx += (dx / d * 7 - p.vx) * Math.min(1, dt * 3);
+			p.vz += (dz / d * 7 - p.vz) * Math.min(1, dt * 3);
+			p.vy += (1.5 - p.vy) * Math.min(1, dt * 2);
+		} else {
+			p.vy -= 12 * dt;
+			p.vx *= (1 - 2 * dt); p.vz *= (1 - 2 * dt);
+		}
+		p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+		p.mesh.position.set(p.x, p.y, p.z);
+		if (effects && Math.random() < dt * 14) effects.burst(p.x, p.y, p.z, [150, 240, 190], 1, 0.4, 0.3, { g: -0.6, life: 0.7 });
+		const fx = Math.floor(p.x), fz = Math.floor(p.z);
+		const inRock = OPAQUE[this.world.getBlock(fx, Math.floor(p.y), fz)] === 1;
+		const settled = p.life > p.flyT && SOLID[this.world.getBlock(fx, Math.floor(p.y - 0.15), fz)] === 1;
+		if (inRock || settled || p.life > p.flyT + 8) {
+			if (drops && Math.random() < 0.8) drops.spawn(p.x, Math.max(1, p.y - 0.4), p.z, { id: 'eye_of_ender', count: 1, dur: 0 }, { pickupDelay: 1.5, vel: { x: 0, y: 2, z: 0 } });
+			else { Sfx.play('break', 0.8); if (effects) effects.burst(p.x, p.y, p.z, [150, 240, 190], 10, 2, 2, { g: 2, life: 0.8 }); }
+			this.remove(i);
+		}
 	}
 
 	/** Ignite TNT at a block position. */
@@ -75,6 +103,7 @@ class Projectiles {
 			const p = this.list[i];
 			p.life += dt;
 			if (p.life > 20) { this.remove(i); continue; }
+			if (p.type === 'eye') { this.updateEye(i, p, dt, drops, effects); continue; }
 			if (p.stuck) {
 				if (p.owner === 'player' && p.pickup) {
 					// arrow stuck in ground: player can pick it up by touching
@@ -119,6 +148,7 @@ class Projectiles {
 				// mob hit
 				if (mobs) {
 					for (const m of mobs.mobs) {
+						if (m === p.shooter) continue;   // it starts inside its own archer
 						if (p.owner === 'mob' && m.def.passive === false && m.type === p.ownerType) continue;
 						const mb = m.body;
 						if (p.x > mb.pos.x - mb.hw - 0.15 && p.x < mb.pos.x + mb.hw + 0.15 &&

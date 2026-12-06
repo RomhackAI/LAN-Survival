@@ -75,6 +75,12 @@ class DropManager {
 			d.body.onGround = false;
 			d.body.move(dt);
 
+			// anything that falls into lava burns up
+			if (this.world.getBlock(Math.floor(d.body.pos.x), Math.floor(d.body.pos.y + 0.1), Math.floor(d.body.pos.z)) === LAVA_ID) {
+				d.burnT = (d.burnT || 0) + dt;
+				if (d.burnT > 0.4) { Sfx.play('sizzle', 0.6); this.removeMesh(d); this.drops.splice(i, 1); continue; }
+			}
+
 			// pickup
 			if (d.pickupDelay <= 0 && !player.dead && dist < 0.9) {
 				const left = player.inv.addStack(d.stack);
