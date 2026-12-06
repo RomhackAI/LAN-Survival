@@ -171,6 +171,21 @@ textarea { width: 100%; resize: none; }
 .creativeSlot { cursor: pointer; }
 .creativeHead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .switchBtn { font-size: 12px; padding: 4px 10px; margin: 0 0 6px 0; }
+.tradeHint { margin: -4px 0 10px 0; }
+.tradeList { display: flex; flex-direction: column; gap: 6px; min-width: 420px; }
+.tradeRow {
+	display: flex; align-items: center; gap: 10px; padding: 6px 10px;
+	background: rgba(30, 33, 38, 0.8); border: 1px solid #33373d; border-radius: 4px;
+}
+.tradeRow.unavailable { opacity: 0.55; }
+.tradeItem { position: relative; display: inline-block; width: 36px; height: 36px; }
+.tradeItem img { width: 36px; height: 36px; }
+.tradeItem .count { position: absolute; right: -4px; bottom: -4px; font-size: 14px; font-weight: bold; color: #fff; text-shadow: 1px 1px 0 #000; }
+.tradeRow .craftArrow { font-size: 20px; }
+.tradeHave { font-size: 12px; margin-left: 4px; flex: 1; }
+.tradeRow button { margin: 0 0 0 auto; }
+.tradeRow button:disabled { opacity: 0.5; cursor: default; }
+.tradeFoot { margin-top: 6px; font-size: 13px; color: #cfd4c2; }
 
 /* cursor item & tooltip */
 #cursorItem { position: fixed; z-index: 60; pointer-events: none; display: none; }

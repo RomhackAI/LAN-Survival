@@ -25,7 +25,8 @@ function mkPainter(rng) {
 			const i = (y * TILE + x) * 4;
 			return [d[i], d[i + 1], d[i + 2], d[i + 3]];
 		},
-		fill(c) { for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) P.px(x, y, c); },
+		/** Fill the tile; a = 0 gives a transparent background (for cutout tiles). */
+		fill(c, a) { for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) P.px(x, y, c, a); },
 		rect(x, y, w, h, c, a) { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) P.px(x + i, y + j, c, a); },
 		/** Every pixel: base color + random jitter per channel. */
 		speck(c, j, a) {
@@ -340,6 +341,9 @@ const TILE_PAINTERS = {
 	barrel_side: (P, r) => { P.speck([130, 98, 56], 5); for (const y of [1, 13]) P.hline(y, 0, 15, [70, 70, 74]); for (const y of [2, 12]) P.hline(y, 0, 15, [100, 100, 104]); },
 	ladder: (P, r) => { P.fill([0, 0, 0], 0); P.rect(2, 0, 2, 16, [140, 105, 60]); P.rect(12, 0, 2, 16, [140, 105, 60]); for (const y of [2, 7, 12]) P.rect(2, y, 12, 2, [162, 131, 79]); },
 	trapdoor: (P, r) => { planksPaint(P, r); P.border([104, 80, 46]); P.vline(7, 1, 14, [110, 84, 48]); P.hline(7, 1, 14, [110, 84, 48]); },
+	door_top: (P, r) => doorPaint(P, r, true),
+	door_bottom: (P, r) => doorPaint(P, r, false),
+	door_side: (P, r) => { planksPaint(P, r, [150, 116, 68]); P.vline(0, 0, 15, [110, 84, 48]); P.vline(15, 0, 15, [110, 84, 48]); },
 	tnt_side: (P, r) => { P.speck([190, 57, 40], 8); P.rect(0, 6, 16, 4, [230, 225, 215]); const letters = [[2, 7], [4, 7], [6, 7], [8, 7], [10, 7], [12, 7]]; for (const [lx, ly] of letters) P.rect(lx, ly + 1, 1, 2, [40, 40, 40]); P.hline(0, 0, 15, [150, 40, 30]); P.hline(15, 0, 15, [150, 40, 30]); },
 	tnt_top: (P, r) => { P.speck([190, 57, 40], 8); P.rect(4, 4, 8, 8, [230, 225, 215]); P.rect(7, 7, 2, 2, [60, 60, 60]); },
 	tnt_bottom: (P, r) => { P.speck([160, 45, 32], 8); },

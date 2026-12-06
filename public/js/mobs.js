@@ -243,6 +243,35 @@ const MOB_DEFS = {
 			return { legs: tentacles, head: body, body };
 		},
 	},
+	villager: {
+		hp: 20, speed: 1.5, w: 0.3, h: 1.95, passive: true, villager: true, aggro: 0, sound: 'villager',
+		drops: [],
+		build(g) {
+			const robe = 0x8a6a4a;   // recoloured per profession after construction
+			const legs = [];
+			for (const x of [-0.12, 0.12]) legs.push(mkPart(g, 0.22, 0.72, 0.22, 0x5a4a3a, x, 0.72, 0, true));
+			const body = mkPart(g, 0.54, 0.78, 0.3, robe, 0, 1.11, 0);
+			// folded arms resting in front
+			const arms = [mkPart(g, 0.56, 0.2, 0.18, robe, 0, 1.3, -0.22)];
+			const head = mkPart(g, 0.5, 0.5, 0.5, 0xc8a078, 0, 1.78, 0);
+			mkPart(head, 0.5, 0.1, 0.5, 0x4a3525, 0, 0.2, 0);                       // hair
+			mkPart(head, 0.1, 0.07, 0.04, 0x2a2a3a, -0.12, 0.06, -0.25);           // eyes
+			mkPart(head, 0.1, 0.07, 0.04, 0x2a2a3a, 0.12, 0.06, -0.25);
+			mkPart(head, 0.1, 0.18, 0.1, 0xb08860, 0, -0.04, -0.27);               // the nose
+			return { legs, head, body, arms };
+		},
+	},
+};
+
+/** What each villager profession buys and sells: [give id, give count, get id, get count]. */
+const VILLAGER_ROBES = { farmer: 0xa8893a, librarian: 0xd8d8cc, blacksmith: 0x4a4a4a, butcher: 0xa83a3a, none: 0x6a8a4a };
+const VILLAGER_TITLES = { farmer: 'Farmer', librarian: 'Librarian', blacksmith: 'Blacksmith', butcher: 'Butcher', none: 'Villager' };
+const VILLAGER_TRADES = {
+	farmer: [['wheat', 12, 'emerald', 1], ['potato', 10, 'emerald', 1], ['emerald', 1, 'bread', 6], ['emerald', 1, 'carrot', 4], ['emerald', 1, 'apple', 3]],
+	butcher: [['beef', 8, 'emerald', 1], ['mutton', 6, 'emerald', 1], ['chicken_raw', 6, 'emerald', 1], ['emerald', 1, 'steak', 5], ['emerald', 1, 'cooked_chicken', 4]],
+	librarian: [['paper', 10, 'emerald', 1], ['emerald', 1, 'book', 1], ['emerald', 3, 'bookshelf', 1], ['emerald', 2, 'bookshelf', 1], ['emerald', 1, 'paper', 6]],
+	blacksmith: [['iron_ingot', 5, 'emerald', 1], ['coal', 10, 'emerald', 1], ['emerald', 3, 'iron_pickaxe', 1], ['emerald', 4, 'iron_sword', 1], ['emerald', 1, 'torch', 12], ['emerald', 2, 'iron_helmet', 1]],
+	none: [['wheat', 14, 'emerald', 1], ['emerald', 1, 'bread', 4]],
 };
 
 /* ------------------------------------------------------------------ mob */
@@ -281,6 +310,16 @@ class Mob {
 		this.flightTarget = null;
 		this.targetMob = null;
 		this.lastSound = Math.random() * 8;
+		this.home = null;             // villagers: the centre of their village
+		if (type === 'villager') {
+			// the robe shows the profession: straw-gold farmer, white librarian, ...
+			this.profession = opts.profession && VILLAGER_ROBES[opts.profession] ? opts.profession : 'none';
+			const robe = VILLAGER_ROBES[this.profession];
+			for (const part of [this.parts.body, ...this.parts.arms]) {
+				part.material.userData.base.setHex(robe);
+				part.material.color.setHex(robe);
+			}
+		}
 	}
 
 	get pos() { return this.body.pos; }
@@ -290,6 +329,7 @@ class Mob {
 		this.hp -= n;
 		this.hurtT = 0.35;
 		Sfx.play('mobhurt', 1);
+		if (this.def.passive && !this.def.neutral) { this.fleeT = 6; this.fleeFrom = null; }   // animals run when hurt
 		if (knockDir) {
 			this.body.vel.x += knockDir.x * 7;
 			this.body.vel.z += knockDir.z * 7;
@@ -510,15 +550,33 @@ class Mob {
 				if (dist < 14) { moveX = -dx / dist; moveZ = -dz / dist; speed = this.def.speed * 1.6; }
 			} else if (this.fleeT > 0) {
 				this.fleeT -= dt;
-				moveX = -dx / dist; moveZ = -dz / dist;
+				// run away from whatever scared them: a monster, or the player who hit them
+				let fx = dx, fz = dz;
+				if (this.fleeFrom && !this.fleeFrom.dead) { fx = this.pos.x - this.fleeFrom.pos.x; fz = this.pos.z - this.fleeFrom.pos.z; }
+				const fl = Math.hypot(fx, fz) || 1;
+				moveX = fx / fl; moveZ = fz / fl;
 				speed = this.def.speed * 1.8;
 			} else {
+				// villagers run from monsters that come close
+				if (this.def.villager) {
+					this._fearTimer = (this._fearTimer || 0) - dt;
+					if (this._fearTimer <= 0) {
+						this._fearTimer = 0.4;
+						for (const m of ctx.mobs.mobs) {
+							if (m.def.passive || m.dieT >= 0) continue;
+							const md = Math.hypot(m.pos.x - b.pos.x, m.pos.z - b.pos.z);
+							if (md < 7) { this.fleeT = 2.5; this.fleeFrom = m; break; }
+						}
+					}
+				}
 				this.wanderTimer -= dt;
 				if (this.wanderTimer <= 0) {
 					this.wanderTimer = 3 + Math.random() * 6;
 					if (Math.random() < 0.6) {
 						const a = Math.random() * Math.PI * 2;
-						this.wander = { x: b.pos.x + Math.cos(a) * 8, z: b.pos.z + Math.sin(a) * 8 };
+						// villagers stay near their home village
+						const ox = this.home ? this.home.x : b.pos.x, oz = this.home ? this.home.z : b.pos.z;
+						this.wander = { x: ox + Math.cos(a) * 10, z: oz + Math.sin(a) * 10 };
 					} else this.wander = null;
 				}
 				if (this.wander) {
@@ -791,6 +849,7 @@ class MobManager {
 		if (this.spawnTimer <= 0) {
 			this.spawnTimer = 2;
 			this.trySpawns(player, dayNight);
+			this.populateVillages(player, this.world.rng);
 		}
 	}
 
@@ -854,6 +913,37 @@ class MobManager {
 				const type = roll < 0.3 ? 'pig' : roll < 0.55 ? 'cow' : roll < 0.8 ? 'sheep' : roll < 0.92 ? 'chicken' : 'rabbit';
 				this.spawn(type, x + 0.5, y, z + 0.5);
 				passives++;
+			}
+		}
+	}
+
+	/** Villages keep their population. The first round deals one villager per house in
+	    rotation - so every profession with a house is always represented - then extras
+	    pick houses at random until the village reaches its natural population. */
+	populateVillages(player, rnd) {
+		const px = player.pos.x, pz = player.pos.z;
+		for (const v of this.world.gen.villagesNear(px, pz, 96)) {
+			const len = v.houses.length;
+			if (len === 0) continue;
+			const centre = this.world.chunks.get(ckey(Math.floor(v.cx / CHUNK), Math.floor(v.cz / CHUNK)));
+			if (!centre || !centre.generated) continue;
+			let n = 0;
+			for (const m of this.mobs) if (m.type === 'villager' && m.home && Math.hypot(m.home.x - v.cx, m.home.z - v.cz) < 40) n++;
+			if (v._rr === undefined) v._rr = 0;
+			const target = Math.min(2 * len, Math.max(len + 2, 6));
+			let toSpawn = Math.min(3, target - n);
+			let guard = 0;
+			while (toSpawn > 0 && guard++ < len) {
+				const dealing = v._rr < len;
+				const h = v.houses[dealing ? v._rr % len : rnd.int(len)];
+				const x = h.doorOut[0] + 0.5, z = h.doorOut[1] + 0.5;
+				// the doorstep is levelled to the house's terrace; wait for its ground to exist
+				if (!this.world.readyAround(x, z)) { if (dealing) v._rr++; continue; }
+				const m = this.spawn('villager', x, h.level + 0.05, z, { profession: h.profession });
+				m.home = { x: v.cx, z: v.cz };
+				toSpawn--;
+				n++;
+				if (dealing) v._rr++;
 			}
 		}
 	}

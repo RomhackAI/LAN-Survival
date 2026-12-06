@@ -261,6 +261,7 @@ class Game {
 			this.player.body.pos = { x: sp.x, y: sp.y + 1, z: sp.z };
 			this.player.spawn = { ...this.player.body.pos };
 			this.player.setGameMode(opts.mode === 'creative' ? 'creative' : 'survival');
+			this.spawnVillage = sp.village || null;
 		}
 
 		// generate spawn area (async chunks per frame)
@@ -277,7 +278,10 @@ class Game {
 		if (!saveData && this.player.gameMode === 'survival') {
 			// nothing: punch trees, Minecraft-style
 		}
-		if (!saveData) this.mobs.initialPopulate(this.player);
+		if (!saveData) {
+			this.mobs.initialPopulate(this.player);
+			this.mobs.populateVillages(this.player, this.world.rng);
+		}
 		this.buildPlayerModel();
 
 		this.state = 'playing';
@@ -287,6 +291,10 @@ class Game {
 		this._lastStatsChanged = true;
 		this.lastHp = this.player.hp;
 		this.world.saveDirty = false;
+		if (this.spawnVillage) {
+			UI.toast('You wake up beside a village. Right-click a villager to trade.');
+			this.spawnVillage = null;
+		}
 	}
 
 	findGround(x, z, fromY) {
@@ -485,6 +493,15 @@ class Game {
 	}
 
 	mobInteract(mob, held) {
+		// villagers trade
+		if (mob.type === 'villager') {
+			if (UI.open !== 'trades') {
+				Sfx.play('villager', 1);
+				UI.buildTradeScreen(mob);
+				UI.show('trades');
+			}
+			return true;
+		}
 		// tame wolf with bone
 		if (mob.type === 'wolf' && held && held.id === 'bone' && !mob.tamed) {
 			held.count -= 1;
@@ -1123,18 +1140,18 @@ class Game {
 				let mesh = null;
 				if (def.place && B.map[def.place] && ['cube', 'liquid', 'slab', 'chest', 'cactus'].includes(B.map[def.place].shape)) {
 					mesh = Mesher.makeBlockMesh(blkId(def.place));
-					mesh.scale.set(0.32, 0.32, 0.32);
+					mesh.scale.set(0.26, 0.26, 0.26);
 					mesh.rotation.y = 0.6;
 				} else {
 					const tex = itemIconTexture(id);
 					if (tex) {
-						mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.1, side: THREE.DoubleSide }));
+						mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 0.38), new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.1, side: THREE.DoubleSide }));
 						mesh.rotation.y = -0.5;
 						mesh.rotation.z = 0.3;
 					}
 				}
 				if (mesh) {
-					mesh.position.set(0.42, -0.36, -0.62);
+					mesh.position.set(0.44, -0.38, -0.72);
 					mesh.renderOrder = 10;
 					mesh.material.depthTest = false;
 					this.heldGroup.add(mesh);
@@ -1143,7 +1160,7 @@ class Game {
 			} else {
 				// bare arm
 				const arm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.45), new THREE.MeshBasicMaterial({ color: 0xd8a878 }));
-				arm.position.set(0.38, -0.34, -0.5);
+				arm.position.set(0.4, -0.36, -0.58);
 				arm.rotation.set(0.4, 0.2, 0);
 				arm.renderOrder = 10;
 				arm.material.depthTest = false;
@@ -1155,17 +1172,17 @@ class Game {
 		if (this.swingT < 1) this.swingT += dt * 3.5;
 		const sw = Math.sin(Math.min(1, this.swingT) * Math.PI);
 		if (this.heldMesh) {
-			this.heldMesh.position.set(0.42 - sw * 0.18, -0.36 - sw * 0.12, -0.62 + sw * 0.1);
+			this.heldMesh.position.set(0.44 - sw * 0.18, -0.38 - sw * 0.12, -0.72 + sw * 0.1);
 			this.heldMesh.rotation.x = -sw * 0.9;
 		}
 		// bow charge
 		if (this.bowCharge >= 0) {
 			this.bowCharge = Math.min(1, this.bowCharge + dt);
-			if (this.heldMesh) this.heldMesh.position.x = 0.42 - this.bowCharge * 0.12;
+			if (this.heldMesh) this.heldMesh.position.x = 0.44 - this.bowCharge * 0.12;
 		}
 		// eat wobble
 		if (this.eatT > 0 && this.heldMesh) {
-			this.heldMesh.position.x = 0.42 - Math.abs(Math.sin(this.eatT * 20)) * 0.1;
+			this.heldMesh.position.x = 0.44 - Math.abs(Math.sin(this.eatT * 20)) * 0.1;
 		}
 		// held item brightness follows the world light around you
 		if (this.heldMesh && this.heldMesh.material.color) {
@@ -1275,8 +1292,13 @@ class Game {
 			this.selBox.position.set(selHit.x + 0.5, selHit.y + 0.5, selHit.z + 0.5);
 		} else this.selBox.visible = false;
 
-		// water fog / overlay
-		const under = p.body.headInWater;
+		// water fog / overlay follows the camera: in third-person and bird's-eye views
+		// the player can be submerged while the camera is dry (or the other way round)
+		let under = p.body.headInWater;
+		if (this.cameraMode !== 0) {
+			const cp = this.camera.position;
+			under = w.isWater(cp.x, cp.y, cp.z);
+		}
 		UI.setUnderwater(under);
 		const u = Mesher.uniforms();
 		if (under) {
@@ -1456,7 +1478,7 @@ window.addEventListener('load', () => {
 	UI.show('title');
 	UI.refreshWorlds();
 	// expose internals for debugging / testing (execute_script can't see lexical globals)
-	Object.assign(window, { B, I, RECIPES, UI, World, WorldGen, Player, Inv, Mesher, Sfx, Game, MOB_DEFS, Mob, MobManager, DropManager, Effects, DayNight, Projectiles, SaveDB, blk, blkId, item, blockDrops, matchRecipe, getSmeltResult, serializeWorld, deserializeWorld, CHUNK, WORLD_H, SEA, SOLID, OPAQUE });
+	Object.assign(window, { B, I, RECIPES, UI, World, WorldGen, Player, Inv, Mesher, Sfx, Game, MOB_DEFS, Mob, MobManager, DropManager, Effects, DayNight, Projectiles, SaveDB, blk, blkId, item, blockDrops, matchRecipe, getSmeltResult, serializeWorld, deserializeWorld, CHUNK, WORLD_H, SEA, SOLID, OPAQUE, RNG, hash3i, noise2, fbm2, VILLAGER_TRADES, VILLAGER_TITLES, TileIndex, atlasCanvas, tileUV, tileUVByName });
 });
 window.addEventListener('beforeunload', () => {
 	if (window.game && window.game.world) window.game.saveNow();

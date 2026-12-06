@@ -34,8 +34,8 @@ class Effects {
 				x: x + (Math.random() - 0.5) * 0.7, y: y + (Math.random() - 0.5) * 0.7, z: z + (Math.random() - 0.5) * 0.7,
 				vx: (Math.random() - 0.5) * (spread || 3), vy: (up || 2) * (0.5 + Math.random()), vz: (Math.random() - 0.5) * (spread || 3),
 				life: (opts.life || 0.6) * (0.7 + Math.random() * 0.6), age: 0,
-				g: opts.g !== undefined ? opts.g : 16,
-				r: (rgb[0] / 255) * (0.75 + Math.random() * 0.4), g2: (rgb[1] / 255) * (0.75 + Math.random() * 0.4), b: (rgb[2] / 255) * (0.75 + Math.random() * 0.4),
+				grav: opts.g !== undefined ? opts.g : 16,   // gravity; 'g' is the green colour channel
+				r: (rgb[0] / 255) * (0.75 + Math.random() * 0.4), g: (rgb[1] / 255) * (0.75 + Math.random() * 0.4), b: (rgb[2] / 255) * (0.75 + Math.random() * 0.4),
 			});
 		}
 	}
@@ -66,7 +66,7 @@ class Effects {
 		}
 		for (let i = 0; i < this.parts.length; i++) {
 			const p = this.parts[i];
-			p.vy -= p.g * dt;
+			p.vy -= p.grav * dt;
 			p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
 			const scale = Math.max(0.05, 1 - p.age / p.life) * 0.9;
 			this._q.setFromAxisAngle(new THREE.Vector3(0.2, 1, 0.1).normalize(), p.age * 4);

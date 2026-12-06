@@ -95,7 +95,9 @@ def run_checks(driver, errors, total_time, shot, mode):
     def check(expr, desc):
         try:
             val = driver.execute_script(f"return ({expr});")
-            print(f"[{'ok' if val else 'FAIL'}] {desc} -> {val}")
+            print(f"[{'ok' if val else 'FAIL'}] {desc}" + (f" -> {val}" if not val else ""))
+            if not val:
+                errors.append(f"check failed: {desc}")   # a FAIL line must fail the run
             return val
         except Exception as e:
             print(f"[ERR] {desc}: {e}")
@@ -109,6 +111,42 @@ def run_checks(driver, errors, total_time, shot, mode):
     check("Object.keys(B.map).length > 60", f"blocks registered ({len([])})")
     check("I.list.length > 100", "items registered")
     check("RECIPES.length > 60", "recipes registered")
+
+    # cutout tiles (plants, glass, ladders...) must have transparent backgrounds - an
+    # opaque black background once made every tuft of grass a black square
+    check("""(function(){
+        const ctx = atlasCanvas.getContext('2d');
+        for (const name of ['tallgrass', 'flower_poppy', 'sugarcane', 'glass', 'ladder', 'torch']) {
+            const idx = TileIndex[name];
+            const data = ctx.getImageData((idx % 16) * 16, Math.floor(idx / 16) * 16, 16, 16).data;
+            let clear = 0, opaqueBlack = 0;
+            for (let i = 0; i < data.length; i += 4) {
+                if (data[i + 3] < 40) clear++;
+                else if (data[i] < 8 && data[i + 1] < 8 && data[i + 2] < 8) opaqueBlack++;
+            }
+            if (clear < 100 || opaqueBlack > 0) return name;
+        }
+        return true;
+    })()""", "cutout textures are transparent")
+
+    # every block shape must mesh - a broken door branch once crashed chunk meshing
+    # unnoticed, because no door had ever been generated before villages
+    check("""(function(){
+        try {
+            const w = new World(4242, new THREE.Scene());
+            const c = w.ensureChunk(0, 0);
+            let i = 0;
+            for (let id = 1; id < B.list.length; id++) {
+                const x = i % 16, z = Math.floor(i / 16) % 16, y = 60 + Math.floor(i / 256);
+                c.blocks[(y * 16 + z) * 16 + x] = id;
+                w.meta.set(x + ',' + y + ',' + z, { facing: id % 4, open: false, half: 'top' });
+                i++;
+            }
+            for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]) w.ensureChunk(dx, dz);
+            Mesher.buildChunk(w, c);
+            return c.meshO !== null;
+        } catch (e) { return 'error: ' + e; }
+    })()""", "every block shape meshes")
 
     # start a world programmatically
     print(f"starting world (mode={mode}) ...")
@@ -151,17 +189,20 @@ def run_checks(driver, errors, total_time, shot, mode):
     driver.execute_script("UI.close();")
     time.sleep(0.3)
 
-    # place a block directly through the world API (exercises setBlock + light + remesh)
+    # place blocks directly through the world API (exercises setBlock + light + remesh).
+    # A stone block goes down first: the spawn is a village square paved with gravel, and
+    # gravel bridging a cave void falls when disturbed (as it should), taking a torch with it.
     driver.execute_script("""
         const p = game.player.pos;
         const x = Math.floor(p.x) + 2, z = Math.floor(p.z);
         const y = game.findGround(x, z, Math.floor(p.y) + 8);
-        game.world.setBlock(x, y, z, blkId('torch'));
-        window.__torchPos = [x, y, z];
-        game.world.setBlock(x, y - 3, z, blkId('planks'));
+        game.world.setBlock(x, y, z, blkId('stone'));
+        game.world.setBlock(x, y + 1, z, blkId('torch'));
+        window.__torchPos = [x, y + 1, z];
     """)
     time.sleep(1.0)
     check("game.world.getBlockLight(...window.__torchPos) >= 14", "torch emits light")
+    check("game.world.getBlock(...window.__torchPos) === blkId('torch')", "torch stands on its support")
 
     # give items & craft via API (exercises inventory + recipes)
     driver.execute_script("game.player.inv.add('log_oak', 8); UI.buildInventoryScreen(game.player, false); UI.craft.grid[0] = {id:'log_oak', count:8, dur:0}; UI.updateCraftResult(game.player);")
@@ -185,6 +226,39 @@ def run_checks(driver, errors, total_time, shot, mode):
     """)
     check("window.__coalPhantom === null", "single coal matches no recipe (no substring bug)")
     check("window.__tableCraft && window.__tableCraft.id === 'crafting_table'", "4 planks -> crafting table")
+
+    # villages: new worlds spawn beside one; houses, doors, villagers and trading all work
+    driver.execute_script("""
+        window.__v = game.world.gen.villagesNear(game.player.pos.x, game.player.pos.z, 120)[0] || null;
+        window.__villagers = game.mobs.mobs.filter(m => m.type === 'villager').length;
+    """)
+    time.sleep(0.2)
+    check("window.__v !== null", "a village lies next to the spawn")
+    check("Math.hypot(window.__v.cx - game.player.pos.x, window.__v.cz - game.player.pos.z) < 20", "spawn is beside the village well")
+    check("window.__v.houses.length >= 2", "village has several houses")
+    check("""(function(){
+        const v = window.__v, w = game.world;
+        let ok = 0;
+        for (const h of v.houses) if (w.getBlock(h.door[0], h.level + 1, h.door[1]) === blkId('door') && w.getBlock(h.door[0], h.level + 2, h.door[1]) === blkId('door_top')) ok++;
+        return ok === v.houses.length;
+    })()""", "every house has its door")
+    time.sleep(6)   # villagers arrive on the spawn ticks
+    check("game.mobs.mobs.filter(m => m.type === 'villager').length >= 3", "villagers live in the village")
+    check("""(function(){
+        const villager = game.mobs.mobs.find(m => m.type === 'villager');
+        if (!villager) return false;
+        // bring whatever this villager buys first (every first offer pays one emerald)
+        const offer = VILLAGER_TRADES[villager.profession][0];
+        game.player.inv.clear(); game.player.inv.add(offer[0], offer[1]);
+        game.mobInteract(villager, null);
+        if (UI.open !== 'trades') return false;
+        const rows = [...document.querySelectorAll('#tradeList .tradeRow button')];
+        if (!rows.length || rows[0].disabled) { UI.close(); return false; }
+        rows[0].click();
+        const traded = game.player.inv.count('emerald') === 1 && game.player.inv.count(offer[0]) === 0;
+        UI.close();
+        return traded;
+    })()""", "trading with a villager works (goods -> emerald)")
 
     # no floating decorations (trees/grass must sit on real ground, not carved-away caves)
     check("""

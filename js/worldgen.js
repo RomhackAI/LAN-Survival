@@ -6,6 +6,10 @@ const BIOMES = {
 	forest: { name: 'Forest' }, desert: { name: 'Desert' }, snowy: { name: 'Snowy Taiga' }, mountains: { name: 'Mountains' },
 };
 
+/** Villages: at most one candidate per region of this many blocks (a multiple of CHUNK). */
+const VILLAGE_REGION = 160;
+const VILLAGE_RADIUS = 30;
+
 class WorldGen {
 	constructor(seed) {
 		this.seed = seed >>> 0;
@@ -14,6 +18,7 @@ class WorldGen {
 		this.sTemp = s + 73; this.sMoist = s + 101;
 		this.sCave1 = s + 131; this.sCave2 = s + 167; this.sCave3 = s + 193;
 		this._heightCache = new Map();
+		this._villages = new Map();
 	}
 
 	/** Terrain height (top solid block y). */
@@ -61,8 +66,16 @@ class WorldGen {
 		return Math.abs(n1) < 0.058 && Math.abs(n2) < 0.058;
 	}
 
-	/** Find a good spawn: solid grass-ish land above sea level. */
+	/** Find a good spawn: next to a village when there is one near the origin, otherwise solid grass-ish land above sea level. */
 	findSpawn() {
+		let best = null, bestD = Infinity;
+		for (let rx = -2; rx <= 2; rx++) for (let rz = -2; rz <= 2; rz++) {
+			const v = this.getVillage(rx, rz);
+			if (!v || !v.spawn) continue;
+			const d = Math.hypot(v.cx, v.cz);
+			if (d < bestD) { bestD = d; best = v; }
+		}
+		if (best) return { x: best.spawn.x, y: best.level + 1, z: best.spawn.z, village: best };
 		for (let r = 0; r < 200; r += 6) {
 			for (let a = 0; a < 16; a++) {
 				const ang = a / 16 * Math.PI * 2;
@@ -155,6 +168,8 @@ class WorldGen {
 			}
 		}
 		chunk.generated = true;
+		// villages last, so their foundations and cleared rooms win over terrain and plants
+		this.applyVillage(world, cx, cz, blocks);
 		return chunk;
 	}
 
@@ -194,6 +209,10 @@ class WorldGen {
 		const cane = blkId('sugar_cane'), cactusB = blkId('cactus');
 		const get = (lx, y, lz) => blocks[(y * CHUNK + lz) * CHUNK + lx];
 
+		// villages: keep trees off the whole clearing and plants off paths / buildings
+		const village = this.villageForBlock(cx * CHUNK + 8, cz * CHUNK + 8);
+		const blocked = (x, z, tree) => (village ? this.villageBlocked(x, z, tree) : false);
+
 		/** The real surface after caves: top solid block y, scanning the actual blocks. */
 		const topSolid = (lx, lz, fromY) => {
 			for (let y = Math.min(fromY, WORLD_H - 1); y > 0; y--) {
@@ -214,6 +233,7 @@ class WorldGen {
 			const h = heightAt(x, z);
 			const b = biomeAt(x, z);
 			if (h <= SEA + 1 || h > 46) continue;
+			if (blocked(x, z, true)) continue;
 			const isPine = b === 'snowy' || (b === 'mountains');
 			const ok = b === 'forest' || b === 'plains' || b === 'snowy' || b === 'mountains';
 			if (!ok) continue;
@@ -234,6 +254,7 @@ class WorldGen {
 			const h = heightAt(x, z);
 			if (h <= SEA || h > 46) continue;
 			if (biomeAt(x, z) !== 'plains' && biomeAt(x, z) !== 'forest' && rng.chance(0.5)) continue;
+			if (blocked(x, z, false)) continue;
 			const ground = topSolid(lx, lz, h + 1);
 			if (ground <= SEA) continue;
 			const gb = get(lx, ground, lz);
@@ -250,7 +271,7 @@ class WorldGen {
 			if (ground <= SEA) continue;
 			const gb = get(lx, ground, lz);
 			if (gb !== grass && gb !== dirt && gb !== snowGrass) continue;
-			setW(x, ground + 1, z, blkId('tall_grass'));
+			if (!blocked(x, z, false)) setW(x, ground + 1, z, blkId('tall_grass'));
 		}
 
 		// pumpkins / melons
@@ -261,7 +282,7 @@ class WorldGen {
 			if (h > SEA && h < 44) {
 				const ground = topSolid(lx, lz, h + 1);
 				const gb = ground > SEA ? get(lx, ground, lz) : 0;
-				if (gb === grass || gb === dirt) setW(x, ground + 1, z, blkId(rng.chance(0.7) ? 'pumpkin' : 'melon'));
+				if ((gb === grass || gb === dirt) && !blocked(x, z, false)) setW(x, ground + 1, z, blkId(rng.chance(0.7) ? 'pumpkin' : 'melon'));
 			}
 		}
 
@@ -274,6 +295,7 @@ class WorldGen {
 				if (h <= SEA || h > 46) continue;
 				const ground = topSolid(lx, lz, h + 1);
 				if (get(lx, ground, lz) !== sand && get(lx, ground, lz) !== cactusB) continue;
+				if (blocked(x, z, true)) continue;
 				const n = 1 + rng.int(3);
 				for (let k = 0; k < n; k++) setW(x, ground + 1 + k, z, blkId('cactus'));
 			}
@@ -290,6 +312,7 @@ class WorldGen {
 			const ground = topSolid(lx, lz, h + 1);
 			const gb = get(lx, ground, lz);
 			if (gb !== sand && gb !== grass && gb !== dirt && gb !== cane) continue;
+			if (blocked(x, z, true)) continue;
 			const n = 1 + rng.int(3);
 			for (let k = 0; k < n; k++) setW(x, ground + 1 + k, z, blkId('sugar_cane'));
 		}
@@ -307,7 +330,7 @@ class WorldGen {
 		}
 
 		// dungeon
-		if (rng.chance(1 / 34)) this.buildDungeon(world, setW, cx, cz, rng, blocks);
+		if (rng.chance(1 / 34) && !village) this.buildDungeon(world, setW, cx, cz, rng, blocks);
 	}
 
 	buildOak(setW, x, y, z, trunkH, rng) {
@@ -398,5 +421,408 @@ class WorldGen {
 		}
 		if (out.length === 0) out.push({ id: 'bone', count: 3 });
 		return out;
+	}
+
+	/* ---------------------------------------------------------- villages */
+	// One candidate village per VILLAGE_REGION x VILLAGE_REGION block region
+	// (a multiple of CHUNK, so a chunk never straddles two regions). The plan is
+	// deterministic from the region coordinates, and every chunk rebuilds the
+	// (cached) plan and applies only the blocks inside itself - so villages
+	// need no cross-chunk state and regenerate identically.
+	getVillage(rx, rz) {
+		const key = rx + ',' + rz;
+		if (!this._villages.has(key)) this._villages.set(key, this.planVillage(rx, rz));
+		return this._villages.get(key);
+	}
+
+	villageForBlock(x, z) {
+		return this.getVillage(Math.floor(x / VILLAGE_REGION), Math.floor(z / VILLAGE_REGION));
+	}
+
+	/** All villages whose centre lies within `range` blocks of (x, z). */
+	villagesNear(x, z, range) {
+		const out = [];
+		for (let rx = Math.floor((x - range) / VILLAGE_REGION); rx <= Math.floor((x + range) / VILLAGE_REGION); rx++) {
+			for (let rz = Math.floor((z - range) / VILLAGE_REGION); rz <= Math.floor((z + range) / VILLAGE_REGION); rz++) {
+				const v = this.getVillage(rx, rz);
+				if (v && Math.hypot(v.cx - x, v.cz - z) <= range) out.push(v);
+			}
+		}
+		return out;
+	}
+
+	planVillage(rx, rz) {
+		const rng = new RNG(Math.floor(hash3i(rx, 901, rz, this.seed) * 0x7fffffff));
+		if (!rng.chance(0.7)) return null;
+		const size = VILLAGE_REGION, margin = 44;
+		const cx = rx * size + margin + rng.int(size - 2 * margin);
+		const cz = rz * size + margin + rng.int(size - 2 * margin);
+		const biome = this.biomeAt(cx, cz);
+		if (biome !== 'plains' && biome !== 'desert' && biome !== 'snowy' && biome !== 'forest') return null;
+		// site check: above sea level, no open water, and flat enough to build on -
+		// gentle slopes are fine (every house levels its own terrace), but the
+		// ground around the well must be fairly level
+		let minH = 999, maxH = -1, sum = 0, n = 0, coreMin = 999, coreMax = -1;
+		for (let dx = -24; dx <= 24; dx += 8) for (let dz = -24; dz <= 24; dz += 8) {
+			const h = this.heightAt(cx + dx, cz + dz);
+			if (this.biomeAt(cx + dx, cz + dz) === 'ocean') return null;   // open water in the village
+			minH = Math.min(minH, h); maxH = Math.max(maxH, h); sum += h; n++;
+			if (Math.abs(dx) <= 8 && Math.abs(dz) <= 8) { coreMin = Math.min(coreMin, h); coreMax = Math.max(coreMax, h); }
+		}
+		for (let dx = -4; dx <= 4; dx += 4) for (let dz = -4; dz <= 4; dz += 4) {
+			const h = this.heightAt(cx + dx, cz + dz);
+			coreMin = Math.min(coreMin, h); coreMax = Math.max(coreMax, h);
+		}
+		if (minH <= SEA + 1 || maxH - minH > 14 || coreMax - coreMin > 5) return null;
+		// the level sits a little above the average so foundations show more often than cuts
+		const level = Math.round((coreMin + coreMax) / 2 + 0.5);
+		const M = biome === 'desert'
+			? { wall: 'sandstone', corner: 'sandstone', floor: 'planks', roof: 'stairs_wood', fill: 'planks', cap: 'slab_wood', path: 'gravel', base: 'sandstone', lawn: 'sand' }
+			: { wall: 'planks', corner: 'log_oak', floor: 'planks', roof: 'stairs_wood', fill: 'planks', cap: 'slab_wood', path: 'gravel', base: 'cobble', lawn: biome === 'snowy' ? 'snow_grass' : 'grass' };
+		const v = { rx, rz, cx, cz, level, biome, M, rects: [], houses: [], paths: new Set(), lamps: [], writes: [], spawn: null };
+
+		// writes are absolute: [x, y, z, blockName, meta|null, tag|null, loot?]
+		const set = (x, y, z, name, meta, tag, loot) => { v.writes.push([x, y, z, name, meta || null, tag || null, loot || null]); };
+		const inRect = (x, z, r, pad) => x >= r.x0 - pad && x <= r.x1 + pad && z >= r.z0 - pad && z <= r.z1 + pad;
+		// true when r comes within `pad` blocks of any building already placed
+		const overlaps = (r, pad) => v.rects.some((o) => !(r.x1 + pad < o.x0 || r.x0 - pad > o.x1 || r.z1 + pad < o.z0 || r.z0 - pad > o.z1));
+		// free ground: inside the village and at least `pad` blocks away from every building
+		const isFree = (x, z, pad) => {
+			if (Math.hypot(x - cx, z - cz) > VILLAGE_RADIUS) return false;
+			for (const r of v.rects) if (inRect(x, z, r, pad === undefined ? 1 : pad)) return false;
+			return true;
+		};
+		// flatten a footprint onto the village level: foundation below, open sky above
+		const flatten = (r, clearTo) => {
+			for (let x = r.x0; x <= r.x1; x++) for (let z = r.z0; z <= r.z1; z++) {
+				const h = this.heightAt(x, z);
+				for (let y = Math.max(1, h - 3); y < level; y++) set(x, y, z, M.base);
+				for (let y = level + 1; y <= clearTo; y++) set(x, y, z, 'air');
+			}
+		};
+		const rollLoot = (profession) => {
+			const out = [];
+			const add = (id, mn, mx, p) => { if (rng.chance(p)) out.push({ id, count: mn + rng.int(mx - mn + 1) }); };
+			add('bread', 2, 5, 0.8); add('apple', 1, 4, 0.6); add('emerald', 1, 3, 0.5); add('coal', 3, 8, 0.4);
+			if (profession === 'farmer') { add('wheat', 4, 8, 0.8); add('seeds', 3, 6, 0.6); add('carrot', 2, 5, 0.4); }
+			else if (profession === 'librarian') { add('book', 1, 3, 0.8); add('paper', 3, 8, 0.6); }
+			else if (profession === 'blacksmith') { add('iron_ingot', 2, 5, 0.8); add('coal', 4, 10, 0.6); if (rng.chance(0.4)) out.push({ id: 'iron_pickaxe', count: 1 }); }
+			else if (profession === 'butcher') { add('beef', 2, 5, 0.7); add('cooked_porkchop', 1, 3, 0.4); }
+			return out.length ? out : [{ id: 'bread', count: 2 }];
+		};
+		// which way a block "faces" (0:+z 1:+x 2:-z 3:-x), from a cell toward the room centre
+		const facingToward = (x, z, hx, hz) => {
+			const ax = hx - x, az = hz - z;
+			return Math.abs(ax) >= Math.abs(az) ? (ax > 0 ? 1 : 3) : (az > 0 ? 0 : 2);
+		};
+		const DIRS4 = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+
+		const buildHouse = (r, profession) => {
+			const w = r.x1 - r.x0 + 1, d = r.z1 - r.z0 + 1;
+			const hx = (r.x0 + r.x1) / 2, hz = (r.z0 + r.z1) / 2;
+
+			// each house sits at its own level: the average ground under it, kept
+			// close to the village level so the whole village steps down a slope
+			let sum = 0, n = 0;
+			for (let x = r.x0; x <= r.x1; x++) for (let z = r.z0; z <= r.z1; z++) { sum += this.heightAt(x, z); n++; }
+			const hl = Math.max(level - 3, Math.min(level + 3, Math.round(sum / n)));
+
+			// pick the door wall: prefer the side that faces the well, but never
+			// point a door straight up a hill - score each side by the ground
+			// in front of it (lower is better) and by how far it is from the well
+			const toWell = Math.atan2(cz - hz, cx - hx);
+			let side = 0, bestScore = Infinity;
+			for (let s2 = 0; s2 < 4; s2++) {
+				const dir = DIRS4[s2];
+				let front = 0;
+				for (let a = -1; a <= 1; a++) for (let b = 1; b <= 3; b++) {
+					const fx = Math.round(hx) + dir[0] * (b + (w >> 1)) + (dir[0] === 0 ? a : 0);
+					const fz = Math.round(hz) + dir[1] * (b + (d >> 1)) + (dir[1] === 0 ? a : 0);
+					front += this.heightAt(fx, fz);
+				}
+				front /= 9;
+				const facing = Math.abs(Math.atan2(Math.sin(Math.atan2(dir[1], dir[0]) - toWell), Math.cos(Math.atan2(dir[1], dir[0]) - toWell)));   // 0 = faces the well
+				const score = Math.max(0, front - hl) * 2.2 + facing * 1.1;   // uphill in front of the door is the main penalty
+				if (score < bestScore) { bestScore = score; side = s2; }
+			}
+			let dx, dz;
+			if (side === 1) { dx = r.x1; dz = Math.round(hz); }
+			else if (side === 3) { dx = r.x0; dz = Math.round(hz); }
+			else if (side === 0) { dx = Math.round(hx); dz = r.z1; }
+			else { dx = Math.round(hx); dz = r.z0; }
+			const doorOut = [dx + DIRS4[side][0], dz + DIRS4[side][1]];
+
+			// a two-block terrace all round, so the house never opens into a hillside
+			const T = { x0: r.x0 - 2, x1: r.x1 + 2, z0: r.z0 - 2, z1: r.z1 + 2 };
+			for (let x = T.x0; x <= T.x1; x++) for (let z = T.z0; z <= T.z1; z++) {
+				if (v.rects.some((o) => o !== r && inRect(x, z, o, 1))) continue;
+				const h = this.heightAt(x, z);
+				const inHouse = inRect(x, z, r, 0);
+				const ring = !inHouse && !inRect(x, z, r, 1);
+				for (let y = Math.max(1, h - 3); y < hl; y++) set(x, y, z, M.base);
+				if (inHouse) set(x, hl, z, M.floor);
+				else if (h !== hl) set(x, hl, z, ring ? M.lawn : M.path);   // levelled ground: lawn outside, a gravel margin
+				for (let y = hl + 1; y <= hl + (ring ? 9 : 13); y++) set(x, y, z, 'air');
+			}
+			// walls: log corners; a window in the middle of every wall and a pair
+			// flanking the door (never in the corner or the doorway itself)
+			const isDoorCell = (x, z) => x === dx && z === dz;
+			const winOff = (len) => (len >= 7 ? 2 : 1);
+			for (let x = r.x0; x <= r.x1; x++) for (let z = r.z0; z <= r.z1; z++) {
+				const onX = x === r.x0 || x === r.x1, onZ = z === r.z0 || z === r.z1;
+				if (!onX && !onZ) continue;
+				const corner = onX && onZ;
+				const offX = Math.abs(x - Math.round(hx)), offZ = Math.abs(z - Math.round(hz));
+				const isWindow = !corner && !isDoorCell(x, z)
+					&& ((onX && d >= 5 && (offZ === winOff(d) || offZ === 0)) || (onZ && w >= 5 && (offX === winOff(w) || offX === 0)));
+				for (let y = hl + 1; y <= hl + 3; y++) {
+					if (x === dx && z === dz && y <= hl + 2) continue;   // doorway
+					set(x, y, z, corner ? M.corner : (isWindow && y === hl + 2 ? 'glass' : M.wall));
+				}
+			}
+			set(dx, hl + 1, dz, 'door', { facing: side, open: false });
+			set(dx, hl + 2, dz, 'door_top', { facing: side, open: false });
+
+			// a level gravel walkway leads from the door out over the terrace and
+			// four blocks beyond, so the house never opens onto a hill or a drop
+			const dir = DIRS4[side], perp = [dir[1], dir[0]];
+			for (let a = -1; a <= 1; a++) for (let b = 1; b <= 6; b++) {
+				const wx = doorOut[0] + perp[0] * a + dir[0] * b, wz = doorOut[1] + perp[1] * a + dir[1] * b;
+				if (Math.hypot(wx - cx, wz - cz) > VILLAGE_RADIUS) continue;
+				if (v.rects.some((o) => o !== r && inRect(wx, wz, o, 2))) continue;
+				const h = this.heightAt(wx, wz);
+				for (let y = Math.max(1, h - 3); y < hl; y++) set(wx, y, wz, M.base);
+				set(wx, hl, wz, M.path);
+				for (let y = hl + 1; y <= hl + 8; y++) set(wx, y, wz, 'air');
+			}
+			const pathStart = [doorOut[0] + dir[0] * 6, doorOut[1] + dir[1] * 6];
+
+			// pitched roof: the ridge runs along the longer axis, stairs step up to it
+			const slopeX = w <= d;
+			const Ws = slopeX ? w : d, Wr = slopeX ? d : w;
+			const at = (p, q) => (slopeX ? [r.x0 + p, r.z0 + q] : [r.x0 + q, r.z0 + p]);
+			const upFace = slopeX ? 1 : 0, downFace = slopeX ? 3 : 2;
+			for (let L = 0; L < 8; L++) {
+				const p0 = L - 1, p1 = Ws - L;      // this layer's span along the slope (with overhang)
+				const y = hl + 4 + L;
+				if (p1 - p0 <= 3) {                 // ridge
+					for (let p = p0 + 1; p <= p1 - 1; p++) for (let q = -1; q <= Wr; q++) {
+						const [x, z] = at(p, q);
+						set(x, y, z, M.cap);
+					}
+					break;
+				}
+				for (let p = p0; p <= p1; p++) for (let q = -1; q <= Wr; q++) {
+					const [x, z] = at(p, q);
+					set(x, y, z, p === p0 ? M.roof : p === p1 ? M.roof : M.fill, p === p0 || p === p1 ? { facing: p === p0 ? upFace : downFace } : null);
+				}
+			}
+
+			// interior: a bed in the corner farthest from the door, then profession gear
+			const bedAlongX = side === 0 || side === 2;
+			let bx, bz, bedFace;
+			if (bedAlongX) { bz = side === 0 ? r.z0 + 1 : r.z1 - 1; bx = r.x0 + 1; bedFace = 1; }
+			else { bx = side === 1 ? r.x0 + 1 : r.x1 - 1; bz = r.z0 + 1; bedFace = 0; }
+			set(bx, hl + 1, bz, 'bed', { facing: bedFace });
+			set(bx + DIRS4[bedFace][0], hl + 1, bz + DIRS4[bedFace][1], 'bed_foot', { facing: bedFace });
+			const entry = [dx - DIRS4[side][0], dz - DIRS4[side][1]];
+			const free = [];
+			for (let x = r.x0 + 1; x <= r.x1 - 1; x++) for (let z = r.z0 + 1; z <= r.z1 - 1; z++) {
+				const isBed = (x === bx && z === bz) || (x === bx + DIRS4[bedFace][0] && z === bz + DIRS4[bedFace][1]);
+				if (!isBed && !(x === entry[0] && z === entry[1])) free.push([x, z]);
+			}
+			// farthest cells first, so furniture lines the back wall
+			free.sort((a, b) => Math.hypot(a[0] - dx, a[1] - dz) - Math.hypot(b[0] - dx, b[1] - dz));
+			const put = (name, meta, tag, loot) => {
+				const c = free.shift();
+				if (!c) return;
+				set(c[0], hl + 1, c[1], name, meta || (tag ? { facing: facingToward(c[0], c[1], hx, hz) } : null), tag, loot);
+			};
+			put('crafting_table');
+			if (profession === 'librarian') { put('bookshelf'); put('bookshelf'); put('bookshelf'); }
+			if (profession === 'blacksmith') { put('furnace', null, 'furnace'); put('iron_block'); }
+			put('chest', null, 'chest', rollLoot(profession));
+			// a torch lights the room: the middle cell, or the first cell no furniture took
+			const mid = [Math.round(hx), Math.round(hz)];
+			const torchCell = free.some((c) => c[0] === mid[0] && c[1] === mid[1]) ? mid : free.shift();
+			if (torchCell) set(torchCell[0], hl + 1, torchCell[1], 'torch');
+
+			v.houses.push({ rect: r, profession, side, level: hl, door: [dx, dz], doorOut, pathStart });
+			return pathStart;
+		};
+
+		const buildFarm = (r) => {
+			const alongX = (r.x1 - r.x0) >= (r.z1 - r.z0);
+			const hx = (r.x0 + r.x1) / 2, hz = (r.z0 + r.z1) / 2;
+			// entrance on the side facing the well
+			const gap = alongX
+				? (cz > hz ? [Math.round(hx), r.z1] : [Math.round(hx), r.z0])
+				: (cx > hx ? [r.x1, Math.round(hz)] : [r.x0, Math.round(hz)]);
+			flatten(r, level + 6);
+			for (let x = r.x0; x <= r.x1; x++) for (let z = r.z0; z <= r.z1; z++) {
+				const edge = x === r.x0 || x === r.x1 || z === r.z0 || z === r.z1;
+				if (edge) {
+					set(x, level, z, M.corner);
+					if (!(x === gap[0] && z === gap[1])) set(x, level + 1, z, 'fence');
+					continue;
+				}
+				const wet = alongX ? z === Math.round(hz) : x === Math.round(hx);
+				set(x, level, z, wet ? 'water' : 'farmland');
+				if (!wet) set(x, level + 1, z, rng.pick(['wheat_1', 'wheat_2', 'wheat_2', 'wheat_3']));
+			}
+			v.farm = r;
+			// the path starts just outside the gap
+			const out = gap[0] === r.x0 ? [gap[0] - 1, gap[1]] : gap[0] === r.x1 ? [gap[0] + 1, gap[1]] : gap[1] === r.z0 ? [gap[0], gap[1] - 1] : [gap[0], gap[1] + 1];
+			return out;
+		};
+
+		// ---- the well at the centre
+		const well = { x0: cx - 2, x1: cx + 2, z0: cz - 2, z1: cz + 2 };
+		v.rects.push(well);
+		flatten(well, level + 6);
+		for (let x = well.x0; x <= well.x1; x++) for (let z = well.z0; z <= well.z1; z++) {
+			const edge = x === well.x0 || x === well.x1 || z === well.z0 || z === well.z1;
+			const corner = (x === well.x0 || x === well.x1) && (z === well.z0 || z === well.z1);
+			set(x, level - 1, z, 'cobble');
+			set(x, level, z, edge ? 'cobble' : 'water');
+			if (corner) { set(x, level + 1, z, 'cobble'); set(x, level + 2, z, 'cobble'); }
+			set(x, level + 3, z, 'slab_cobble');
+		}
+		// a gravel plaza two blocks wide round the well, levelled with it, so the well
+		// never stands on a mound or in a hollow (houses later terrace over its corners)
+		for (let x = cx - 4; x <= cx + 4; x++) for (let z = cz - 4; z <= cz + 4; z++) {
+			if (inRect(x, z, well, 0)) continue;
+			const h = this.heightAt(x, z);
+			for (let y = Math.max(1, h - 3); y < level; y++) set(x, y, z, M.base);
+			set(x, level, z, M.path);
+			for (let y = level + 1; y <= level + 8; y++) set(x, y, z, 'air');
+		}
+
+		// ---- buildings on two rings around the well
+		const professions = ['farmer', 'librarian', 'blacksmith', 'butcher', 'farmer', 'none'];
+		const slots = [];
+		for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2 + rng.range(-0.2, 0.2), dd = 12 + rng.range(-1, 2); slots.push([Math.round(cx + Math.cos(a) * dd), Math.round(cz + Math.sin(a) * dd)]); }
+		for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2 + rng.range(-0.25, 0.25), dd = 21 + rng.range(-2, 3); slots.push([Math.round(cx + Math.cos(a) * dd), Math.round(cz + Math.sin(a) * dd)]); }
+		for (let i = slots.length - 1; i > 0; i--) { const j = rng.int(i + 1); [slots[i], slots[j]] = [slots[j], slots[i]]; }
+		let farmDone = false, count = 0;
+		const want = 5 + rng.int(4);
+		const farmOut = [];
+		for (const [sx, sz] of slots) {
+			if (count >= want) break;
+			const isFarm = !farmDone && count >= 1;
+			const w = isFarm ? (rng.chance(0.5) ? 9 : 7) : 5 + rng.int(3);
+			const d = isFarm ? (w === 9 ? 7 : 9) : 5 + rng.int(3);
+			const r = { x0: sx - (w >> 1), x1: sx - (w >> 1) + w - 1, z0: sz - (d >> 1), z1: sz - (d >> 1) + d - 1 };
+			if (r.x0 < cx - VILLAGE_RADIUS + 2 || r.x1 > cx + VILLAGE_RADIUS - 2 || r.z0 < cz - VILLAGE_RADIUS + 2 || r.z1 > cz + VILLAGE_RADIUS - 2) continue;
+			const gapX = Math.max(r.x0 - cx, 0, cx - r.x1), gapZ = Math.max(r.z0 - cz, 0, cz - r.z1);
+			if (Math.hypot(gapX, gapZ) < 4 || overlaps(r, 3)) continue;
+			v.rects.push(r);
+			if (isFarm) { farmOut.push(buildFarm(r)); farmDone = true; }
+			else buildHouse(r, professions[rng.int(professions.length)]);
+			count++;
+		}
+		if (v.houses.length === 0) return null;
+
+		// ---- gravel paths: an L from every door to the well, two blocks wide
+		const addPath = (fromX, fromZ) => {
+			const cells = new Set();
+			let x = fromX, z = fromZ;
+			const walk = (axis, target) => { while ((axis === 'x' ? x : z) !== target) { if (axis === 'x') x += Math.sign(target - x); else z += Math.sign(target - z); cells.add(x + ',' + z); } };
+			if (Math.abs(cx - fromX) >= Math.abs(cz - fromZ)) { walk('x', cx); walk('z', cz); } else { walk('z', cz); walk('x', cx); }
+			for (const k of [...cells]) { const [px, pz] = k.split(',').map(Number); cells.add((px + 1) + ',' + pz); cells.add(px + ',' + (pz + 1)); }
+			for (const k of cells) { const [px, pz] = k.split(',').map(Number); if (isFree(px, pz, 2)) v.paths.add(k); }
+		};
+		for (const h of v.houses) addPath(h.pathStart[0], h.pathStart[1]);
+		for (const out of farmOut) addPath(out[0], out[1]);
+
+		// ---- lamp posts: the well corners and beside each doorstep
+		const addLamp = (x, z) => {
+			if (!isFree(x, z, 3) || v.paths.has(x + ',' + z) || v.lamps.some(([lx, lz]) => Math.hypot(lx - x, lz - z) < 3)) return false;
+			v.lamps.push([x, z]);
+			return true;
+		};
+		for (const [ax, az] of [[4, 4], [-4, 4], [4, -4], [-4, -4]]) addLamp(cx + ax, cz + az);
+		for (const h of v.houses) {
+			const perp = h.side === 1 || h.side === 3 ? [0, 1] : [1, 0];
+			const dir = DIRS4[h.side];
+			let placed = false;
+			for (const s of [1, -1]) {
+				for (let f = 1; f <= 3 && !placed; f++) {
+					placed = addLamp(h.doorOut[0] + perp[0] * 2 * s + dir[0] * f, h.doorOut[1] + perp[1] * 2 * s + dir[1] * f);
+				}
+			}
+		}
+
+		// ---- a safe spawn point just outside the well
+		for (const [ax, az] of [[4, 0], [-4, 0], [0, 4], [0, -4]]) {
+			if (v.rects.some((r) => inRect(cx + ax, cz + az, r, 1))) continue;
+			v.spawn = { x: cx + ax + 0.5, z: cz + az + 0.5 };
+			break;
+		}
+		return v;
+	}
+
+	/** Write the parts of the region's village that fall inside this chunk. */
+	applyVillage(world, cx, cz, blocks) {
+		const v = this.villageForBlock(cx * CHUNK + 8, cz * CHUNK + 8);
+		if (!v) return;
+		const ox = cx * CHUNK, oz = cz * CHUNK;
+		const inside = (x, z) => x >= ox && x < ox + CHUNK && z >= oz && z < oz + CHUNK;
+		const get = (lx, y, lz) => blocks[(y * CHUNK + lz) * CHUNK + lx];
+		const setRaw = (lx, y, lz, id) => { if (y >= 0 && y < WORLD_H) blocks[(y * CHUNK + lz) * CHUNK + lx] = id; };
+		// the real ground surface of a column (paths and lamp posts follow the terrain).
+		// `from` lets lamp posts start above terraces that were built up higher than the natural ground
+		const surface = (lx, lz, from) => {
+			const h = this.heightAt(ox + lx, oz + lz);
+			for (let y = Math.min(from === undefined ? h + 2 : Math.max(from, h + 2), WORLD_H - 2); y > 1; y--) {
+				const id = get(lx, y, lz);
+				if (id !== 0 && SOLID[id]) return y;
+			}
+			return h;
+		};
+		const air = blkId('air');
+		const pathId = blkId(v.M.path), logId = blkId('log_oak'), torchId = blkId('torch');
+		for (const k of v.paths) {
+			const [x, z] = k.split(',').map(Number);
+			if (!inside(x, z)) continue;
+			const lx = x & 15, lz = z & 15;
+			const y = surface(lx, lz);
+			setRaw(lx, y, lz, pathId);
+			for (let yy = y + 1; yy <= y + 3; yy++) setRaw(lx, yy, lz, air);
+		}
+		for (const [x, y, z, name, meta, tag, loot] of v.writes) {
+			if (!inside(x, z)) continue;
+			const lx = x & 15, lz = z & 15;
+			const id = blkId(name);
+			setRaw(lx, y, lz, id);
+			if (meta) world.meta.set(bkey(x, y, z), { ...meta });
+			// containers get their contents once per generation, unless the player already changed that block
+			const key = bkey(x, y, z);
+			if (tag && !world.edits.has(key)) {
+				if (tag === 'chest') world.setChestLoot(x, y, z, loot);
+				else if (tag === 'furnace' && !world.entities.has(key)) world.entities.set(key, world.makeEntity(B.list[id], x, y, z));
+			}
+		}
+		// lamp posts last, so they stand on the finished terraces instead of being
+		// buried or cut away by them
+		for (const [x, z] of v.lamps) {
+			if (!inside(x, z)) continue;
+			const lx = x & 15, lz = z & 15;
+			const y = surface(lx, lz, v.level + 7);
+			if (y >= WORLD_H - 6) continue;
+			for (let k = 1; k <= 3; k++) setRaw(lx, y + k, lz, logId);
+			setRaw(lx, y + 4, lz, torchId);
+		}
+	}
+
+	/** True when (x, z) must stay clear of trees / plants (a village stands there). */
+	villageBlocked(x, z, tree) {
+		const v = this.villageForBlock(x, z);
+		if (!v) return false;
+		if (tree && Math.hypot(x - v.cx, z - v.cz) < 26) return true;
+		if (v.paths.has(x + ',' + z)) return true;
+		for (let i = 0; i < v.lamps.length; i++) if (v.lamps[i][0] === x && v.lamps[i][1] === z) return true;
+		for (const r of v.rects) if (x >= r.x0 - 3 && x <= r.x1 + 3 && z >= r.z0 - 3 && z <= r.z1 + 3) return true;
+		return false;
 	}
 }

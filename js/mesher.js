@@ -481,6 +481,8 @@ const Mesher = {
 			bucket.idx.push(vi, vi + 1, vi + 2, vi, vi + 2, vi + 3);
 		} else if (shape === 'door') {
 			const t = tileOf(tiles.side);
+			const f = meta ? meta.facing || 0 : 0;
+			const open = meta ? !!meta.open : false;
 			const faceSide = open ? ((f + 1) % 4) : f;
 			const d = [[0, 0, 1], [1, 0, 0], [0, 0, -1], [-1, 0, 0]][faceSide];
 			let bx;

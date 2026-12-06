@@ -26,6 +26,7 @@ const UI = {
 			title: $('titleScreen'), settings: $('settingsScreen'), pause: $('pauseScreen'),
 			death: $('deathScreen'), inv: $('invScreen'), table: $('tableScreen'),
 			furnace: $('furnaceScreen'), chest: $('chestScreen'), creative: $('creativeScreen'),
+			trades: $('tradeScreen'),
 			sign: $('signScreen'), loading: $('loadingScreen'), loadBar: $('loadBar'), loadText: $('loadText'),
 			tooltip: $('tooltip'), cursorItem: $('cursorItem'), crosshair: $('crosshair'),
 			sleepFade: $('sleepFade'), titleWorlds: $('titleWorlds'),
@@ -251,7 +252,7 @@ const UI = {
 	show(name) {
 		this.close();
 		this.open = name;
-		const map = { title: this.els.title, settings: this.els.settings, pause: this.els.pause, death: this.els.death, inv: this.els.inv, table: this.els.table, furnace: this.els.furnace, chest: this.els.chest, creative: this.els.creative, loading: this.els.loading, sign: this.els.sign };
+		const map = { title: this.els.title, settings: this.els.settings, pause: this.els.pause, death: this.els.death, inv: this.els.inv, table: this.els.table, furnace: this.els.furnace, chest: this.els.chest, creative: this.els.creative, trades: this.els.trades, loading: this.els.loading, sign: this.els.sign };
 		if (map[name]) map[name].classList.remove('hidden');
 		this.game.onScreenChanged(name);
 	},
@@ -264,12 +265,13 @@ const UI = {
 			this.cursor = null;
 			this.renderCursor();
 		}
-		for (const el of [this.els.title, this.els.settings, this.els.pause, this.els.death, this.els.inv, this.els.table, this.els.furnace, this.els.chest, this.els.creative, this.els.sign])
+		for (const el of [this.els.title, this.els.settings, this.els.pause, this.els.death, this.els.inv, this.els.table, this.els.furnace, this.els.chest, this.els.creative, this.els.trades, this.els.sign])
 			el.classList.add('hidden');
 		const wasOpen = this.open;
 		this.open = null;
 		this.chestKey = null;
 		this.furnaceKey = null;
+		if (wasOpen === 'trades') this._trader = null;
 		if (wasOpen) this.game.onScreenChanged(null);
 	},
 
@@ -930,10 +932,96 @@ const UI = {
 		cancel.onclick = () => this.close();
 	},
 
+	/* ================================================================ trading */
+	_trader: null,
+
+	/** Right-clicking a villager opens their offers. */
+	buildTradeScreen(mob) {
+		this._trader = mob;
+		const panel = document.createElement('div');
+		panel.className = 'panel';
+		this.els.trades.innerHTML = '';
+		this.els.trades.appendChild(panel);
+		const title = document.createElement('div');
+		title.className = 'panelTitle';
+		title.textContent = `${VILLAGER_TITLES[mob.profession] || 'Villager'}${mob.name ? ' ' + mob.name : ''}`;
+		panel.appendChild(title);
+		const hint = document.createElement('div');
+		hint.className = 'dim small tradeHint';
+		hint.textContent = 'Sell crops and goods for emeralds, spend emeralds on their wares.';
+		panel.appendChild(hint);
+		const list = document.createElement('div');
+		list.className = 'tradeList';
+		list.id = 'tradeList';
+		panel.appendChild(list);
+		this.refreshTrades();
+	},
+
+	refreshTrades() {
+		const list = document.getElementById('tradeList');
+		if (!list || !this._trader) return;
+		const mob = this._trader;
+		const p = this.game.player;
+		list.innerHTML = '';
+		for (const trade of (VILLAGER_TRADES[mob.profession] || [])) {
+			const [give, giveN, get, getN] = trade;
+			const have = p.inv.count(give);
+			const row = document.createElement('div');
+			row.className = 'tradeRow' + (have < giveN ? ' unavailable' : '');
+			const icon = (id, n) => {
+				const wrap = document.createElement('span');
+				wrap.className = 'tradeItem';
+				const img = document.createElement('img');
+				img.src = itemIconURL(id) || '';
+				img.title = itemLabel(id);
+				const c = document.createElement('span');
+				c.className = 'count';
+				c.textContent = n > 1 ? n : '';
+				wrap.append(img, c);
+				return wrap;
+			};
+			row.appendChild(icon(give, giveN));
+			const arrow = document.createElement('span');
+			arrow.className = 'craftArrow';
+			arrow.textContent = '→';
+			row.appendChild(arrow);
+			row.appendChild(icon(get, getN));
+			const haveLbl = document.createElement('span');
+			haveLbl.className = 'tradeHave dim';
+			haveLbl.textContent = `${itemLabel(give)}: ${have}/${giveN}`;
+			row.appendChild(haveLbl);
+			const btn = document.createElement('button');
+			btn.textContent = 'Trade';
+			btn.disabled = have < giveN;
+			btn.onclick = () => this.executeTrade(trade);
+			row.appendChild(btn);
+			list.appendChild(row);
+		}
+		// what the player can spend
+		const foot = document.createElement('div');
+		foot.className = 'tradeFoot';
+		foot.textContent = `You have ${p.inv.count('emerald')} emerald${p.inv.count('emerald') === 1 ? '' : 's'}`;
+		list.appendChild(foot);
+	},
+
+	executeTrade(trade) {
+		const mob = this._trader;
+		const p = this.game.player;
+		if (!mob || mob.dead) { this.close(); return; }
+		const [give, giveN, get, getN] = trade;
+		if (p.inv.count(give) < giveN) { Sfx.play('villager_no', 1); return; }
+		p.inv.remove(give, giveN);
+		const left = p.inv.add(get, getN);
+		if (left > 0) this.game.dropStack({ id: get, count: left, dur: item(get)?.maxDur || 0 });   // inventory full
+		Sfx.play('trade', 1);
+		this.game._lastStatsChanged = true;
+		this.refreshTrades();
+	},
+
 	/* ================================================================ refresh */
 	refreshOpen() {
 		if (!this.open) return;
-		const containers = [this.els.inv, this.els.table, this.els.furnace, this.els.chest, this.els.creative];
+		const containers = [this.els.inv, this.els.table, this.els.furnace, this.els.chest, this.els.creative, this.els.trades];
 		for (const c of containers) {
 			if (c.classList.contains('hidden')) continue;
 			c.querySelectorAll('.slot').forEach((el) => { if (el._refresh) el._refresh(); });
