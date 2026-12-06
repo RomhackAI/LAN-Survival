@@ -30,6 +30,7 @@ const UI = {
 			sign: $('signScreen'), loading: $('loadingScreen'), loadBar: $('loadBar'), loadText: $('loadText'),
 			tooltip: $('tooltip'), cursorItem: $('cursorItem'), crosshair: $('crosshair'),
 			sleepFade: $('sleepFade'), titleWorlds: $('titleWorlds'),
+			adv: $('advScreen'), help: $('helpScreen'),
 		};
 		this._settings = this.loadSettings();
 		this.buildHotbar();
@@ -42,7 +43,7 @@ const UI = {
 
 	/* ================================================================ settings */
 	loadSettings() {
-		const def = { renderDist: 6, fov: 75, sens: 1.0, invertY: false, volume: 0.6, showFps: false };
+		const def = { renderDist: 6, fov: 75, sens: 1.0, invertY: false, volume: 0.6, showFps: false, coords: true, compass: true, goalHints: true };
 		try { return Object.assign(def, JSON.parse(localStorage.getItem('wsSettings') || '{}')); }
 		catch (e) { return def; }
 	},
@@ -144,7 +145,7 @@ const UI = {
 	toast(msg) {
 		this.els.toast.textContent = msg;
 		this.els.toast.style.opacity = '1';
-		this.toastT = 2.4;
+		this.toastT = Math.max(2.4, 1.2 + msg.length * 0.045);   // a long line gets the time to be read
 	},
 	itemNameToast(name) {
 		this.els.itemName.textContent = name;
@@ -176,13 +177,22 @@ const UI = {
 				else { for (let i = 0; i < seedStr.length; i++) seed = (Math.imul(seed, 31) + seedStr.charCodeAt(i)) >>> 0; }
 			} else seed = (Math.random() * 0xffffffff) >>> 0;
 			const mode = document.getElementById('worldMode').value;
-			this.game.startWorld({ name, seed, mode });
-		};
-		document.getElementById('btnSettings').onclick = () => this.show('settings');
-		document.getElementById('btnSettingsBack').onclick = () => this.show('title');
-		document.getElementById('btnControls').onclick = () => {
-			this.toast(''); alert('Controls:\nWASD move | Space jump | Shift sneak | Ctrl sprint\nMouse look | LMB dig/attack | RMB place/use | MMB pick block\n1-9 & wheel hotbar | E inventory | Q drop | F camera mode\nF3 debug | Esc pause | Type / in world name for fun');
-		};
+			const difficulty = document.getElementById('worldDifficulty').value;
+			this.game.startWorld({ name, seed, mode, difficulty });
+		}
+		const diffSel = document.getElementById('worldDifficulty');
+		const diffBlurbTitle = () => { document.getElementById('difficultyBlurb').textContent = DIFFICULTY[diffSel.value].blurb; };
+		diffSel.onchange = diffBlurbTitle;
+		diffBlurbTitle();
+		document.getElementById('btnSettings').onclick = () => { this._settingsBack = 'title'; this.show('settings'); };
+		document.getElementById('btnSettingsBack').onclick = () => this.backFromSettings();
+		document.getElementById('btnControls').onclick = () => { this.buildHelpScreen('title'); this.show('help'); };
+	},
+
+	/** The settings screen opens from the title and from the pause menu: go back where you came from. */
+	backFromSettings() {
+		if (this._settingsBack === 'pause' && this.game.state === 'paused') this.show('pause');
+		else this.show('title');
 	},
 
 	async refreshWorlds() {
@@ -200,7 +210,7 @@ const UI = {
 			info.className = 'worldInfo';
 			const when = w.playedAt ? new Date(w.playedAt).toLocaleString() : '?';
 			const pos = w.playerPos ? `${Math.floor(w.playerPos.x)}, ${Math.floor(w.playerPos.y)}, ${Math.floor(w.playerPos.z)}` : '?';
-			info.innerHTML = `<b>${escapeHtml(w.name)}</b><span class="dim">${w.mode} | seed ${w.seed} | ${when}<br>at ${pos}</span>`;
+			info.innerHTML = `<b>${escapeHtml(w.name)}</b><span class="dim">${w.mode} · ${DIFFICULTY[w.difficulty || 'normal'].label} | seed ${w.seed} | ${when}<br>at ${pos}</span>`;
 			const play = document.createElement('button');
 			play.textContent = 'Play';
 			play.onclick = async () => {
@@ -219,7 +229,9 @@ const UI = {
 	/* ================================================================ pause */
 	bindPause() {
 		document.getElementById('btnResume').onclick = () => this.game.setPaused(false);
-		document.getElementById('btnPauseSettings').onclick = () => this.show('settings');
+		document.getElementById('btnPauseSettings').onclick = () => { this._settingsBack = 'pause'; this.show('settings'); };
+		document.getElementById('btnAdv').onclick = () => { this.buildAdvancementsScreen(); this.show('adv'); };
+		document.getElementById('btnPauseHelp').onclick = () => { this.buildHelpScreen('pause'); this.show('help'); };
 		document.getElementById('btnQuit').onclick = () => this.game.quitToTitle();
 		document.getElementById('btnRespawn').onclick = () => this.game.respawnPlayer();
 		document.getElementById('btnDeathTitle').onclick = () => this.game.quitToTitle();
@@ -246,14 +258,39 @@ const UI = {
 		const inv = document.getElementById('setInvert');
 		inv.checked = s.invertY;
 		inv.onchange = () => { s.invertY = inv.checked; this.saveSettings(); };
+		const bindCheck = (id, key) => {
+			const el = document.getElementById(id);
+			el.checked = !!s[key];
+			el.onchange = () => { s[key] = el.checked; this.saveSettings(); };
+		};
+		bindCheck('setCoords', 'coords');
+		bindCheck('setCompass', 'compass');
+		bindCheck('setGoal', 'goalHints');
+		const diff = document.getElementById('setDifficulty');
+		const blurb = document.getElementById('setDifficultyBlurb');
+		diff.onchange = () => {
+			const w = this.game.world;
+			if (!w) return;
+			w.difficulty = diff.value;                  // changeable at any time; saved with the world
+			w.saveDirty = true;
+			this.game.mobs.applyDifficulty();          // Peaceful clears the monsters at once
+			blurb.textContent = DIFFICULTY[diff.value].blurb;
+			if (this.game.player) this.game.player.changed = true;
+		};
+		// the select follows the current world each time the screen opens
+		this._onShownSettings = () => {
+			diff.value = (this.game.world && this.game.world.difficulty) || 'normal';
+			blurb.textContent = DIFFICULTY[diff.value].blurb + (this.game.world ? ' - applies at once' : '');
+		};
 	},
 
 	/* ================================================================ screens */
 	show(name) {
 		this.close();
 		this.open = name;
-		const map = { title: this.els.title, settings: this.els.settings, pause: this.els.pause, death: this.els.death, inv: this.els.inv, table: this.els.table, furnace: this.els.furnace, chest: this.els.chest, creative: this.els.creative, trades: this.els.trades, loading: this.els.loading, sign: this.els.sign };
+		const map = { title: this.els.title, settings: this.els.settings, pause: this.els.pause, death: this.els.death, inv: this.els.inv, table: this.els.table, furnace: this.els.furnace, chest: this.els.chest, creative: this.els.creative, trades: this.els.trades, loading: this.els.loading, sign: this.els.sign, adv: this.els.adv, help: this.els.help };
 		if (map[name]) map[name].classList.remove('hidden');
+		if (name === 'settings' && this._onShownSettings) this._onShownSettings();
 		this.game.onScreenChanged(name);
 	},
 
@@ -265,10 +302,11 @@ const UI = {
 			this.cursor = null;
 			this.renderCursor();
 		}
-		for (const el of [this.els.title, this.els.settings, this.els.pause, this.els.death, this.els.inv, this.els.table, this.els.furnace, this.els.chest, this.els.creative, this.els.trades, this.els.sign])
+		for (const el of [this.els.title, this.els.settings, this.els.pause, this.els.death, this.els.inv, this.els.table, this.els.furnace, this.els.chest, this.els.creative, this.els.trades, this.els.sign, this.els.adv, this.els.help])
 			el.classList.add('hidden');
 		const wasOpen = this.open;
 		this.open = null;
+		this.hideTooltip();   // a slot that disappears under the mouse never gets its mouseleave
 		this.chestKey = null;
 		this.furnaceKey = null;
 		if (wasOpen === 'trades') this._trader = null;
@@ -524,10 +562,17 @@ const UI = {
 		const screenEl = table ? this.els.table : this.els.inv;
 		screenEl.innerHTML = '';
 		screenEl.appendChild(panel);
+		// both crafting screens hold a recipe book; only the one being built may stay in the document
+		(this.els[table ? 'inv' : 'table']).innerHTML = '';
+		const head = document.createElement('div');
+		head.className = 'craftHead';
 		const title = document.createElement('div');
 		title.className = 'panelTitle';
 		title.textContent = table ? 'Crafting Table' : 'Inventory';
-		panel.appendChild(title);
+		head.appendChild(title);
+		const body = document.createElement('div');
+		body.className = 'craftBody';
+		panel.append(head, body);
 
 		const wrap = document.createElement('div');
 		wrap.className = 'invLayout';
@@ -553,7 +598,8 @@ const UI = {
 			for (let i = 0; i < 4; i++) {
 				const slot = this.mkSlot(() => player.armor.get(i), (s) => player.armor.set(i, s), {
 					filter: (s) => item(s.id) && item(s.id).armor && item(s.id).armor.slot === i,
-					quickMove: null,
+					// shift-clicking an armour slot swaps the piece for whatever matches in the inventory
+					quickMove: (stack, clear) => { const left = this.moveToRange(player, stack, 0, 36); if (left === 0) clear(); },
 				});
 				slot.title = labels[i];
 				armorBox.appendChild(slot);
@@ -612,11 +658,11 @@ const UI = {
 			const idx = i;
 			main.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), {
 				quickMove: (stack, clear) => {
-					if (table || this.open === 'inv') {
-						// move to hotbar
-						const left = this.moveToRange(player, stack, 0, 9);
-						if (left === 0) clear();
-					}
+					const def = item(stack.id);
+					// armour is worn with a shift-click when the slot is free
+					if (def && def.armor && !player.armor.get(def.armor.slot)) { player.armor.set(def.armor.slot, stack); clear(); return; }
+					const left = this.moveToRange(player, stack, 0, 9);   // to the hotbar
+					if (left === 0) clear();
 				},
 			}));
 		}
@@ -628,13 +674,16 @@ const UI = {
 			const idx = i;
 			hb.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), {
 				quickMove: (stack, clear) => {
-					const left = this.moveToRange(player, stack, 9, 36);
+					const def = item(stack.id);
+					if (def && def.armor && !player.armor.get(def.armor.slot)) { player.armor.set(def.armor.slot, stack); clear(); return; }
+					const left = this.moveToRange(player, stack, 9, 36);   // to the main inventory
 					if (left === 0) clear();
 				},
 			}));
 		}
 		wrap.appendChild(hb);
-		panel.appendChild(wrap);
+		body.appendChild(wrap);
+		this.attachRecipeBook(head, body, player, table);
 		this.updateCraftResult(player);
 	},
 
@@ -697,12 +746,12 @@ const UI = {
 
 		const col = document.createElement('div');
 		col.className = 'furnaceCol';
-		col.appendChild(this.mkSlot(() => ent.input, (s) => { ent.input = s; }, {}));
+		col.appendChild(this.mkSlot(() => ent.input, (s) => { ent.input = s; }, { quickMove: (stack, clear) => { const left = player.inv.addStack(stack); if (left === 0) clear(); } }));
 		const flame = document.createElement('div');
 		flame.className = 'flameBar';
 		flame.innerHTML = '<div class="flameFill"></div>';
 		col.appendChild(flame);
-		col.appendChild(this.mkSlot(() => ent.fuel, (s) => { ent.fuel = s; }, { filter: (s) => fuelOf(s.id) > 0 }));
+		col.appendChild(this.mkSlot(() => ent.fuel, (s) => { ent.fuel = s; }, { filter: (s) => fuelOf(s.id) > 0, quickMove: (stack, clear) => { const left = player.inv.addStack(stack); if (left === 0) clear(); } }));
 		wrap.appendChild(col);
 
 		const mid = document.createElement('div');
@@ -713,20 +762,28 @@ const UI = {
 		mid.appendChild(arrow);
 		wrap.appendChild(mid);
 
-		wrap.appendChild(this.mkSlot(() => ent.output, (s) => { ent.output = s; }, { output: true }));
+		wrap.appendChild(this.mkSlot(() => ent.output, (s) => { ent.output = s; }, { output: true, quickAll: () => { if (ent.output) { player.inv.addStack(ent.output); ent.output = null; } } }));
 
+		// shift-click: smeltable things go into the input, fuel into the fuel slot, the rest to the other inventory row
+		const furnaceMove = (to) => (stack, clear) => {
+			const put = (slot) => { if (ent[slot]) { if (ent[slot].id !== stack.id || item(stack.id)?.maxDur || ent[slot].count + stack.count > itemStackMax(stack.id)) return false; ent[slot].count += stack.count; } else ent[slot] = stack; clear(); return true; };
+			if (getSmeltResult(stack.id, ent.variant) && put('input')) return;
+			if (fuelOf(stack.id) > 0 && put('fuel')) return;
+			const left = this.moveToRange(player, stack, to, to + (to === 0 ? 9 : 27));
+			if (left === 0) clear();
+		};
 		const main = document.createElement('div');
 		main.className = 'invGrid';
 		for (let i = 9; i < 36; i++) {
 			const idx = i;
-			main.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), {}));
+			main.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), { quickMove: furnaceMove(0) }));
 		}
 		wrap.appendChild(main);
 		const hb = document.createElement('div');
 		hb.className = 'invGrid hotrow';
 		for (let i = 0; i < 9; i++) {
 			const idx = i;
-			hb.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), {}));
+			hb.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), { quickMove: furnaceMove(9) }));
 		}
 		wrap.appendChild(hb);
 		panel.appendChild(wrap);
@@ -754,6 +811,30 @@ const UI = {
 		const isDouble = ent && ent.pair && this.game.world.entities.has(ent.pair);
 		const other = isDouble ? this.game.world.entities.get(ent.pair) : null;
 		const n = isDouble ? 54 : 27;
+		// stack a pile into the chest (on top of equal stacks first); returns what did not fit
+		const addToChest = (stack) => {
+			let count = stack.count;
+			const max = itemStackMax(stack.id);
+			if (!item(stack.id)?.maxDur) {
+				for (let k = 0; k < n && count > 0; k++) {
+					const inv2 = k < 27 ? ent : other;
+					const s = inv2.items[k % 27];
+					if (s && s.id === stack.id && s.count < max) {
+						const nn = Math.min(max - s.count, count);
+						s.count += nn; count -= nn;
+					}
+				}
+			}
+			for (let k = 0; k < n && count > 0; k++) {
+				const inv2 = k < 27 ? ent : other;
+				if (!inv2.items[k % 27]) {
+					inv2.items[k % 27] = { id: stack.id, count, dur: stack.dur };
+					count = 0;
+				}
+			}
+			return count;
+		};
+		const toChest = (stack, clear) => { const left = addToChest(stack); if (left === 0) clear(); };
 		const title = document.createElement('div');
 		title.className = 'panelTitle';
 		title.textContent = isDouble ? 'Large Chest' : 'Chest';
@@ -785,31 +866,7 @@ const UI = {
 			main.appendChild(this.mkSlot(
 				() => player.inv.get(idx),
 				(s) => player.inv.set(idx, s),
-				{
-					quickMove: (stack, clear) => {
-						// move into the chest
-						let count = stack.count;
-						const max = itemStackMax(stack.id);
-						if (!item(stack.id)?.maxDur) {
-							for (let k = 0; k < n && count > 0; k++) {
-								const inv2 = k < 27 ? ent : other;
-								const s = inv2.items[k % 27];
-								if (s && s.id === stack.id && s.count < max) {
-									const nn = Math.min(max - s.count, count);
-									s.count += nn; count -= nn;
-								}
-							}
-						}
-						for (let k = 0; k < n && count > 0; k++) {
-							const inv2 = k < 27 ? ent : other;
-							if (!inv2.items[k % 27]) {
-								inv2.items[k % 27] = { id: stack.id, count, dur: stack.dur };
-								count = 0;
-							}
-						}
-						if (count === 0) clear();
-					},
-				}
+				{ quickMove: toChest }
 			));
 		}
 		wrap.appendChild(main);
@@ -817,7 +874,7 @@ const UI = {
 		hb.className = 'invGrid hotrow';
 		for (let i = 0; i < 9; i++) {
 			const idx = i;
-			hb.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), {}));
+			hb.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), { quickMove: toChest }));
 		}
 		wrap.appendChild(hb);
 		panel.appendChild(wrap);
@@ -1014,6 +1071,7 @@ const UI = {
 		const left = p.inv.add(get, getN);
 		if (left > 0) this.game.dropStack({ id: get, count: left, dur: item(get)?.maxDur || 0 });   // inventory full
 		Sfx.play('trade', 1);
+		Advancements.flag(this.game, 'traded');
 		this.game._lastStatsChanged = true;
 		this.refreshTrades();
 	},
@@ -1026,6 +1084,8 @@ const UI = {
 			if (c.classList.contains('hidden')) continue;
 			c.querySelectorAll('.slot').forEach((el) => { if (el._refresh) el._refresh(); });
 		}
+		// the recipe book's "can make it" highlighting follows the inventory
+		if (this.open === 'inv' || this.open === 'table') this.renderRecipeEntries();
 	},
 
 	debugText(txt) { this.els.debug.innerHTML = txt; },
@@ -1101,6 +1161,12 @@ const UI = {
 	},
 	setUnderwater(v) { this.els.waterOverlay.style.opacity = v ? '0.35' : '0'; },
 	setInLava(v) { document.getElementById('lavaOverlay').style.opacity = v ? '1' : '0'; },
+	setClickHint(v) {
+		const el = document.getElementById('clickHint');
+		if (this._clickHintShown === !!v) return;
+		this._clickHintShown = !!v;
+		el.classList.toggle('shown', !!v);
+	},
 	setOnFire(v) { document.getElementById('fireOverlay').classList.toggle('on', !!v); },
 	showLoading(v, text) {
 		this.els.loading.classList.toggle('hidden', !v);

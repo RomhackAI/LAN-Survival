@@ -14,7 +14,9 @@ now a real first-person voxel game with villages, structures to discover, weathe
 ![First person view](docs/screenshot_day.png)
 ![Bird's eye view](docs/screenshot_birdseye.png)
 ![Night with torches](docs/screenshot_night.png)
-![Inventory & crafting](docs/screenshot_inventory.png)
+![The recipe book beside the crafting grid](docs/screenshot_recipebook.png)
+![Advancements: your goals, and which one is next](docs/screenshot_advancements.png)
+![The compass strip, the coordinates and the current goal](docs/screenshot_hud.png)
 
 ## Quick start
 
@@ -32,28 +34,41 @@ python3 tools/build_single.py    # → websurvival.html (~1 MB)
 
 Then: *Create New World* → punch trees → craft tools → dig down → don't die.
 
+A new world starts at dawn, beside a village, with a line at the top left telling you
+what to do first (*Getting Wood*…), a **recipe book** in your inventory that shows what you
+can already make, and a **compass** so you can always find your way home. Stuck, or want
+it easier or harder? Pick **Peaceful, Easy, Normal or Hard** on the title screen, or change
+it later in the pause menu.
+
 ## Controls
 
 | Key | Action |
 |---|---|
 | **W A S D** | Move |
 | **Mouse** | Look (click the game to capture the pointer) |
-| **Space** | Jump / swim up (double-tap: toggle fly in creative) |
+| **Space** | Jump / swim up (double-tap: toggle fly in creative) — a press just before landing or just after an edge still counts |
 | **Shift** | Sneak (won't fall off edges) / fly down |
-| **R** | Sprint (hold) |
+| **R** or **W W** | Sprint (hold R, or double-tap W) |
 | **Left mouse** | Dig (hold) / attack |
-| **Right mouse** | Place block / use (doors, chests, eat, bow, buckets…) — hold to eat or draw a bow |
+| **Right mouse** | Place a block (hold to keep placing) / use (doors, chests, eat, bow, buckets…) — hold to eat or draw a bow |
 | **Middle mouse** | Pick block (creative) |
 | **1–9** / wheel | Hotbar |
-| **E / I** | Inventory + 2×2 crafting + armor slots (in creative: the full item palette) |
+| **E / I** | Inventory + 2×2 crafting + the recipe book + armor slots (in creative: the full item palette) |
+| **Shift-click** | Move a stack quickly; wear a piece of armor; in the recipe book: craft as many as you can |
 | **Q** | Drop one item |
+| **B** | Drop a waypoint where you stand (press again there to clear it) |
+| **L** | Advancements and goals |
 | **Right-click a villager** | Trade |
 | **Right-click** (holding an eye of ender) | Throw it — it flies toward the nearest stronghold |
 | **Right-click an end portal frame** (holding an eye of ender) | Set the eye; twelve open the portal |
 | **F** | Camera: first-person → over-the-shoulder → bird's-eye orbit |
 | **M** | Minimap |
 | **F3** | Debug overlay |
-| **Esc** | Pause (world autosaves) |
+| **Esc** | Pause (world autosaves) — *How to play*, advancements and settings are one step away |
+
+Slabs and stairs are climbed by walking, without jumping. *Controls* on the title screen and
+*How to play* in the pause menu show all of this in the game, with a short guide to the
+first day.
 
 ## Everything in the game
 
@@ -85,7 +100,22 @@ classes (pickaxe/axe/shovel/hoe/shears/sword), 5 tool tiers, tool **tier gating*
 needs diamond — and without it, nothing drops), tool **durability**,
 item drops that pop out and magnet to you, block placement with support rules
 (torches pop off, sand & gravel fall), Minecraft-style **smooth lighting + ambient
-occlusion**, full sky/torch light propagation (torches & caves actually work).
+occlusion**, full sky/torch light propagation (torches & caves actually work). Chunk
+meshing and streaming run on a per-frame time budget, so walking into new terrain does not
+stutter the view.
+
+**Recipe book** — the inventory and the crafting table open with a book beside the grid
+that lists all 160+ recipes (and what the furnace turns into what), searchable and sorted
+into blocks, tools, combat, food and misc. Whatever you already have the ingredients for is
+lit up; the rest is dim, and recipes that need the 3×3 grid say so. Click one to lay it
+out in the grid; shift-click to craft as many as you can straight into your inventory.
+
+**A gentle start** — new worlds begin at dawn beside a village, with animals nearby. The
+top left of the screen names your current goal; **31 advancements** in three tabs (Getting
+Started, Survival, Exploration) run from *Getting Wood* through *DIAMONDS!* and *The End?*
+to trading, taming a wolf and discovering every structure. Each one arrives with a toast,
+**L** lists them all and marks what is next, and goals picked up out of order (chest loot!)
+never leave a stale hint behind.
 
 **Crafting & smelting** — 2×2 pocket grid + 3×3 crafting table, shaped **and** shapeless
 recipes (160+), furnaces/smokers/blast furnaces with fuel & progress (coal smelts 8, a
@@ -110,8 +140,9 @@ walks with animated legs.
 **Villages** — generated in plains, deserts, forests and snowy taiga: 4–8 houses with
 pitched roofs, glass windows, doors and furnished interiors (bed, crafting table, torch,
 profession gear, a loot chest), a central well, a fenced wheat farm with a water channel,
-gravel paths, lamp posts and level terraces, so no door ever opens into a hillside. Each
-house gets its own ground level, so villages step naturally down a slope. **Villagers**
+gravel paths, lamp posts and level terraces, so no door ever opens into a hillside or a
+dip, and each doorstep continues into its gravel walkway. Each house gets its own ground
+level, so villages step naturally down a slope. **Villagers**
 of four professions (farmer, librarian, blacksmith, butcher) live there, wander around
 their home and flee from monsters — and **trade**: right-click one to sell crops and
 goods for emeralds and spend emeralds on bread, tools, armor and books. New worlds
@@ -153,6 +184,17 @@ on fire, and you keep burning until you reach water), cobwebs that hold you, foo
 poisoning, poison & regen effects, death screen with item dropping and respawn, beds set
 your spawn and skip the night (if no monsters are near).
 
+**Difficulty** — *Peaceful* (no monsters at all, wounds close and hunger refills on their
+own), *Easy* (fewer, weaker monsters; starving can never take you below five hearts),
+*Normal* and *Hard* (more monsters that hit harder; starving kills). Chosen when a world
+is created, changeable at any time in the settings, and saved with the world.
+
+**Finding your way** — a **compass strip** at the top of the screen shows the directions
+around you and the distance to your home (⌂, where you respawn), to a **waypoint** you drop
+with **B** (◆) and, when you die, to the place your things fell (✖ — also drawn on the
+minimap, and named on the death screen). The coordinates sit under the compass; the
+compass, the coordinates and the goal hints can each be switched off in the settings.
+
 **World interaction** — crops grow on farmland in light, saplings become trees, grass
 spreads, leaves decay away from logs, sugar cane & cactus grow, water flows from buckets
 and broken dams and lava flows slowly after it — wherever they meet, the lava turns to
@@ -174,8 +216,9 @@ the HUD corner, and **M** toggles a minimap.
 palette with every block and item in the game). **F** cycles three cameras: first-person,
 an over-the-shoulder third-person view with a collision-checked camera and an animated
 player model, and a bird's-eye orbit. Worlds **save to IndexedDB** automatically (block
-edits, block entities, inventory, time, day, spawn) — multiple named worlds on the title
-screen.
+edits, block entities, inventory, time, day, spawn, difficulty, advancements, your waypoint
+and the death marker) — multiple named worlds on the title screen, each listed with its
+mode and difficulty, and back among the animals the moment it loads.
 
 **Tech** — vanilla JS + Three.js (vendored), custom chunk mesher with per-vertex AO,
 BFS light engine + a dynamic held-light in the terrain shader, gradient sky dome shader,
@@ -213,6 +256,8 @@ LAN-Survival/
 │   ├── save.js             IndexedDB world persistence
 │   ├── ui.js               HUD + every screen (inventory, crafting, furnace, chest,
 │   │                       creative, sign, pause, death, title, settings)
+│   ├── gameplay.js         difficulty levels, recipe book, advancements, compass & waypoints,
+│   │                       the advancements and how-to-play screens
 │   └── main.js             game loop, input, mining/placing logic, cameras
 ├── tools/
 │   ├── serve.sh            local dev server (python3 http.server)
@@ -220,7 +265,8 @@ LAN-Survival/
 │   ├── publish_website.sh  copy game → public/ for the Cloudflare Worker
 │   ├── smoke_test.py       headless-Firefox integration test (real browser)
 │   ├── village_test.py      villages: plans, blocks, doors, paths, villagers, trading
-│   └── structure_test.py    deepslate, lava and every structure: traps, guards, eye of ender
+│   ├── structure_test.py    deepslate, lava and every structure: traps, guards, eye of ender
+│   └── playability_test.py  controls, recipe book, advancements, compass, difficulty, pacing
 ├── worker.js, wrangler.jsonc, lobby.js   Cloudflare Worker: static hosting + a
 │                                         server-browser API reserved for multiplayer
 └── public/                 deployable copy (tools/publish_website.sh)
@@ -253,13 +299,20 @@ python3 tools/village_test.py [--seed=777]
 # the end portal (about 4 minutes; it plays through in survival mode)
 python3 tools/structure_test.py [--seed=1]
 
+# how it plays: auto-step, jump buffer, coyote time, sprint, hold-to-place, the recipe book,
+# advancements, compass / waypoints / death marker, the difficulty levels, the help screens,
+# the dawn start, save & reload, meshing and frame pacing (about 2 minutes; add
+# --page=websurvival.html to test the single-file build)
+python3 tools/playability_test.py [--seed=4242]
+
 # syntax check everything
 for f in js/*.js; do node --check $f; done
 ```
 
 ## Ideas for the next steps
 
-Still on the wish list: potions & brewing, enchanting, boats, minecarts, more structures
+Still on the wish list: touch controls for phones and tablets, potions & brewing,
+enchanting, boats, minecarts, more structures
 (shipwrecks, a woodland mansion, an ancient city with a warden in the deepslate), cats
 and iron golems for the villages, zombie sieges at night — and the big one:
 **browser multiplayer**

@@ -28,8 +28,13 @@
 	<div id="hungerRow"><div id="airRow"></div><div id="hunger"></div></div>
 	<div id="itemName"></div>
 	<div id="dayHud"></div>
+	<canvas id="compass" width="340" height="42"></canvas>
+	<div id="coords"></div>
+	<div id="goal"></div>
+	<div id="advToast"></div>
 	<canvas id="minimap" width="148" height="148"></canvas>
 	<div id="toast"></div>
+	<div id="clickHint">Click to capture the mouse</div>
 	<div id="debug"></div>
 	<div id="vignette"></div>
 	<div id="waterOverlay"></div>
@@ -53,13 +58,20 @@
 				<option value="survival">Survival</option>
 				<option value="creative">Creative</option>
 			</select>
+			<select id="worldDifficulty">
+				<option value="normal">Normal</option>
+				<option value="peaceful">Peaceful</option>
+				<option value="easy">Easy</option>
+				<option value="hard">Hard</option>
+			</select>
 			<button id="btnNewWorld" class="primary">Create New World</button>
 		</div>
+		<p class="dim small" id="difficultyBlurb"></p>
 		<div class="rowBtns">
 			<button id="btnSettings">Settings</button>
 			<button id="btnControls">Controls</button>
 		</div>
-		<p class="dim small">Tip: press F to switch between first-person and bird's-eye view.</p>
+		<p class="dim small">Tip: your goals are shown at the top left, L lists them, and the recipe book in your inventory (E) knows every recipe.</p>
 	</div>
 </div>
 
@@ -71,6 +83,18 @@
 		<div class="settingRow"><label>Mouse sensitivity</label><input type="range" id="setSens" min="0.2" max="3" step="0.1"><span id="setSensVal"></span></div>
 		<div class="settingRow"><label>Volume</label><input type="range" id="setVol" min="0" max="1" step="0.05"><span id="setVolVal"></span></div>
 		<div class="settingRow"><label>Invert mouse Y</label><input type="checkbox" id="setInvert"></div>
+		<div class="settingRow"><label>Difficulty</label>
+			<select id="setDifficulty">
+				<option value="peaceful">Peaceful</option>
+				<option value="easy">Easy</option>
+				<option value="normal">Normal</option>
+				<option value="hard">Hard</option>
+			</select>
+		</div>
+		<p class="dim small" id="setDifficultyBlurb"></p>
+		<div class="settingRow"><label>Show coordinates</label><input type="checkbox" id="setCoords"></div>
+		<div class="settingRow"><label>Show compass</label><input type="checkbox" id="setCompass"></div>
+		<div class="settingRow"><label>Show goal hints</label><input type="checkbox" id="setGoal"></div>
 		<button id="btnSettingsBack" class="primary">Done</button>
 	</div>
 </div>
@@ -79,7 +103,11 @@
 	<div class="panel">
 		<h2>Game Paused</h2>
 		<button id="btnResume" class="primary">Back to Game</button>
+		<br>
+		<button id="btnAdv">Advancements (L)</button>
+		<button id="btnPauseHelp">How to play</button>
 		<button id="btnPauseSettings">Settings</button>
+		<br>
 		<button id="btnQuit">Save &amp; Quit to Title</button>
 		<p class="dim small">The world autosaves every 20 s and when you pause.</p>
 	</div>
@@ -100,6 +128,9 @@
 <div id="chestScreen" class="screen container hidden"></div>
 <div id="creativeScreen" class="screen container hidden"></div>
 <div id="tradeScreen" class="screen container hidden"></div>
+
+<div id="advScreen" class="screen hidden"></div>
+<div id="helpScreen" class="screen hidden"></div>
 
 <div id="signScreen" class="screen hidden">
 	<div class="panel">
@@ -143,6 +174,7 @@
 <script src="js/mobs.js"></script>
 <script src="js/save.js"></script>
 <script src="js/ui.js"></script>
+<script src="js/gameplay.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>

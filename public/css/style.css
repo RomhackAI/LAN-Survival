@@ -82,11 +82,32 @@ img { image-rendering: pixelated; }
 	border: 2px solid rgba(20, 24, 30, 0.85); border-radius: 4px;
 	image-rendering: pixelated; background: rgba(10, 14, 18, 0.4); display: none;
 }
+/* compass strip with the coordinates under it; the current goal at the top left */
+#compass { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); border: 2px solid rgba(20, 24, 30, 0.7); border-radius: 4px; }
+#coords { position: absolute; top: 54px; left: 50%; transform: translateX(-50%); font-size: 12px; color: #fff; text-shadow: 1px 1px 0 #000; letter-spacing: 1px; }
+#goal { position: absolute; top: 10px; left: 12px; display: flex; align-items: center; gap: 8px; max-width: 440px; padding: 6px 10px;
+	background: rgba(10, 12, 16, 0.6); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 4px; font-size: 13px;
+	opacity: 0; transition: opacity 0.4s; }
+#goal.shown { opacity: 1; }
+#goal img { width: 28px; height: 28px; }
+#goal small { display: block; color: #ffe98a; letter-spacing: 1px; text-transform: uppercase; font-size: 10px; }
+#goal b { color: #fff; }
+#advToast { position: absolute; top: 78px; left: 50%; transform: translateX(-50%) translateY(-8px); display: flex; align-items: center; gap: 10px;
+	padding: 8px 14px; background: rgba(18, 20, 25, 0.95); border: 2px solid #8a7a3a; border-radius: 4px;
+	opacity: 0; transition: opacity 0.4s, transform 0.4s; pointer-events: none; }
+#advToast.shown { opacity: 1; transform: translateX(-50%) translateY(0); }
+#advToast img { width: 32px; height: 32px; }
+#advToast small { display: block; color: #ffe98a; font-size: 11px; }
+#advToast b { color: #fff; font-size: 15px; }
 #vignette {
 	position: absolute; inset: 0; opacity: 0; transition: opacity 0.12s;
 	background: radial-gradient(ellipse at center, transparent 55%, rgba(200, 0, 0, 0.65) 100%);
 }
 #waterOverlay { position: absolute; inset: 0; opacity: 0; transition: opacity 0.3s; background: #2040a0; }
+/* shown when the world is up but the mouse is not captured: the view cannot turn until then */
+#clickHint { position: absolute; left: 50%; bottom: 120px; transform: translateX(-50%); padding: 6px 14px; border-radius: 4px;
+	background: rgba(10, 12, 16, 0.78); color: #e8ecf0; font: 14px/1.2 monospace; opacity: 0; transition: opacity 0.25s; pointer-events: none; }
+#clickHint.shown { opacity: 1; }
 #lavaOverlay { position: absolute; inset: 0; opacity: 0; transition: opacity 0.15s; background: radial-gradient(ellipse at center, rgba(214, 72, 8, 0.88) 0%, rgba(120, 22, 0, 0.97) 100%); }
 /* flames licking up from the bottom of the view while the player burns */
 #fireOverlay { position: absolute; inset: 0; opacity: 0; transition: opacity 0.3s; pointer-events: none;
@@ -104,7 +125,7 @@ img { image-rendering: pixelated; }
 .screen.container { background: rgba(6, 8, 10, 0.45); }
 .panel {
 	background: rgba(18, 20, 25, 0.96); border: 2px solid #3a3f45; border-radius: 6px;
-	padding: 20px 24px; min-width: 380px; max-width: 92vw; max-height: 92vh; overflow: auto;
+	padding: 20px 24px; min-width: 380px; max-width: 92vw; max-height: 92vh; overflow: auto; scrollbar-width: thin; scrollbar-color: #4a5058 #1a1d22;
 	box-shadow: 0 8px 40px rgba(0,0,0,0.6);
 }
 .panel.big { text-align: center; min-width: 460px; }
@@ -173,7 +194,7 @@ textarea { width: 100%; resize: none; }
 .progressArrow { width: 62px; height: 18px; background: #101318; border: 1px solid #3a3f45; position: relative; }
 .progressFill { height: 100%; width: 0px; background: #d8d8c8; }
 .searchBox { width: 100%; margin-bottom: 8px; }
-.creativeGrid { display: grid; grid-template-columns: repeat(12, 46px); gap: 2px; max-height: 330px; overflow-y: auto; padding-right: 4px; }
+.creativeGrid { display: grid; grid-template-columns: repeat(12, 46px); gap: 2px; max-height: 330px; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; scrollbar-color: #4a5058 #1a1d22; }
 .creativeSlot { cursor: pointer; }
 .creativeHead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .switchBtn { font-size: 12px; padding: 4px 10px; margin: 0 0 6px 0; }
@@ -192,6 +213,51 @@ textarea { width: 100%; resize: none; }
 .tradeRow button { margin: 0 0 0 auto; }
 .tradeRow button:disabled { opacity: 0.5; cursor: default; }
 .tradeFoot { margin-top: 6px; font-size: 13px; color: #cfd4c2; }
+
+/* ============================ recipe book, advancements, help ============================ */
+.craftBody { display: flex; gap: 14px; align-items: flex-start; }
+.craftHead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.craftHead .panelTitle { margin: 0; }
+.bookToggle.on { background: #2f5a2f; border-color: #6a9a6a; }
+.recipeBook { width: 340px; display: flex; flex-direction: column; }
+.bookSearch { margin-bottom: 4px; }
+.bookTabs { display: flex; flex-wrap: nowrap; gap: 2px; margin-bottom: 6px; }
+.bookTab { font-size: 11px; padding: 3px 5px; margin: 0; white-space: nowrap; flex: 1 1 auto; }
+.bookTab.on { background: #2f5a2f; border-color: #6a9a6a; }
+.recipeGrid { display: grid; grid-template-columns: repeat(8, 38px); gap: 3px; max-height: 301px; overflow-y: auto; padding-right: 4px;
+	scrollbar-width: thin; scrollbar-color: #4a5058 #1a1d22; }
+.recipeEntry { width: 38px; height: 38px; cursor: pointer; }
+.recipeEntry img { width: 30px; height: 30px; }
+.recipeEntry .count { font-size: 11px; }
+.recipeEntry.unavailable { opacity: 0.62; }
+.recipeEntry.inactive { opacity: 0.38; }
+.recipeEntry.inactive::after { content: '3×3'; position: absolute; left: 0; right: 0; bottom: -3px; font-size: 9px; text-align: center; color: #ffe98a; }
+.recipeEntry.smeltEntry { display: flex; grid-column: span 3; width: auto; justify-content: space-around; background: none; border: none; box-shadow: none; }
+.bookFoot { margin-top: 6px; }
+/* the full-page menu screens sit over the HUD: no hotbar or minimap ghosting through */
+.panel.wide { min-width: 640px; background: #12141a; }
+.helpCols { display: flex; gap: 44px; align-items: flex-start; text-align: left; }
+.helpCols > div:first-child { flex: 0 1 460px; }
+.helpCols > div:last-child { flex: 1 1 420px; min-width: 0; }
+.advGrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0; }
+.advCard { display: flex; align-items: center; gap: 10px; padding: 8px 10px; min-height: 64px;
+	background: rgba(30, 33, 38, 0.8); border: 1px solid #33373d; border-radius: 4px; font-size: 13px; }
+.advCard img { width: 32px; height: 32px; }
+.advCard b { color: #fff; }
+.advCard.locked { opacity: 0.5; }
+.advCard.earned { border-color: #6a7a3a; background: rgba(40, 50, 30, 0.8); }
+.advCard.next { opacity: 1; border-color: #c9b458; box-shadow: 0 0 0 1px rgba(201, 180, 88, 0.35), 0 0 12px rgba(201, 180, 88, 0.18); }
+.advCard.next b::after { content: ' ← your goal'; color: #ffe98a; font-weight: normal; font-size: 11px; }
+.help h3 { margin: 10px 0 4px; color: #cfd4c2; font-size: 15px; }
+.help h3:first-child { margin-top: 2px; }
+.help ol, .help ul { margin: 2px 0 4px; padding-left: 20px; font-size: 13px; line-height: 1.4; }
+.help li { margin: 3px 0; }
+.help table.keys + .dim { margin-top: 8px; }
+table.keys { border-collapse: collapse; font-size: 13px; margin-top: 2px; }
+table.keys td { padding: 2px 12px 2px 0; vertical-align: top; line-height: 1.35; }
+table.keys td:first-child { white-space: nowrap; }
+table.keys td b { color: #ffe98a; white-space: nowrap; }
+.settingRow select { flex: 1; }
 
 /* cursor item & tooltip */
 #cursorItem { position: fixed; z-index: 60; pointer-events: none; display: none; }

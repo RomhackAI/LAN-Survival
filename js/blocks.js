@@ -214,6 +214,8 @@ for (let id = 0; id < N_BLOCKS; id++) {
 	const d = B.list[id] || B.map.air;
 	OPAQUE[id] = d.opaque ? 1 : 0;
 	SOLID[id] = d.solid ? 1 : 0;
+	// which blocks never read meta (the mesher skips their meta lookup)
+	d.noMeta = (d.shape === 'cube' && !d.frontTile) || d.shape === 'liquid' || d.shape === 'cross' || d.shape === 'campfire';
 	EMIT[id] = d.lightEmit | 0;
 	FILTER[id] = d.lightFilter | 0;
 }

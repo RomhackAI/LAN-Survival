@@ -26,7 +26,7 @@ const SaveDB = {
 			const req = tx.objectStore('worlds').getAll();
 			req.onsuccess = () => {
 				const out = (req.result || []).map((w) => ({
-					name: w.name, seed: w.seed, mode: w.mode, playedAt: w.playedAt || 0,
+					name: w.name, seed: w.seed, mode: w.mode, difficulty: w.difficulty, playedAt: w.playedAt || 0,
 					playTime: w.playTime || 0, time: w.time, playerPos: w.player && w.player.pos,
 				})).sort((a, b) => b.playedAt - a.playedAt);
 				resolve(out);
@@ -81,7 +81,7 @@ function serializeWorld(name, world, player, extra) {
 		entities.push([k, JSON.parse(JSON.stringify(v))]);
 	}
 	return {
-		name, seed: world.seed, mode: player.gameMode, time: world.time, day: world.day || 1,
+		name, seed: world.seed, mode: player.gameMode, difficulty: world.difficulty || 'normal', time: world.time, day: world.day || 1,
 		player: player.serialize(), edits, meta, entities,
 		playTime: (extra && extra.playTime) || 0,
 		version: 1,

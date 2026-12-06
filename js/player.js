@@ -27,10 +27,18 @@ class Player {
 		this.lastSpaceTap = 0;
 		this.changed = true;   // stats dirty flag for HUD
 		this.onGroundPrev = false;
+		this.adv = {};             // advancements earned (id -> time)
+		this.advFlags = {};        // event flags since the world was loaded
+		this.waypoint = null;      // the marker the player dropped with B
+		this.deathPoint = null;    // where their things were dropped
+		this.peaceT = 0;
 	}
 
 	get pos() { return this.body.pos; }
-	eye() { return { x: this.body.pos.x, y: this.body.pos.y + this.eyeH, z: this.body.pos.z }; }
+	eye() {
+		// after stepping up onto a slab the eye catches up over a few frames instead of jumping
+		return { x: this.body.pos.x, y: this.body.pos.y + this.eyeH - (this.stepSmooth || 0), z: this.body.pos.z };
+	}
 	lookDir() {
 		const cp = Math.cos(this.pitch);
 		return {
@@ -53,11 +61,17 @@ class Player {
 		if (this.dead) return;
 		const b = this.body;
 		if (!isFinite(b.pos.x) || !isFinite(b.pos.y) || !isFinite(b.pos.z) || !isFinite(b.vel.x) || !isFinite(b.vel.y) || !isFinite(b.vel.z)) {
+			// a corrupted position should never happen; if it does, stand the player back
+			// on solid ground instead of leaving them stuck in an invalid state
 			if (!this._nanLogged) {
 				this._nanLogged = true;
 				console.error('Player NaN state', JSON.stringify({ pos: b.pos, vel: b.vel }), new Error('trace').stack);
 				window.__errors && window.__errors.push('Player NaN: pos=' + JSON.stringify(b.pos) + ' vel=' + JSON.stringify(b.vel));
 			}
+			b.pos = { x: this.spawn.x, y: this.spawn.y, z: this.spawn.z };
+			if (!isFinite(b.pos.x)) b.pos = { x: 0.5, y: 50, z: 0.5 };
+			b.vel = { x: 0, y: 0, z: 0 };
+			this.fallStart = null;
 			return;
 		}
 		b.sample();
@@ -83,6 +97,11 @@ class Player {
 		const sprinting = input.sprint && input.fwd && !input.sneak && (this.hunger > 6 || creative) && !b.inWater && !b.inLava;
 		const sneaking = input.sneak && !this.flying;
 		this.sprinting = sprinting;
+		// jump feel: a press slightly too early still fires on landing, and one just after
+		// walking off an edge still counts as a jump from the ground
+		if (input.space || input.jumpQueued) this.jumpBuffer = 0.14; else this.jumpBuffer = Math.max(0, (this.jumpBuffer || 0) - dt);
+		if (b.onGround) this.coyote = 0.1; else this.coyote = Math.max(0, (this.coyote || 0) - dt);
+		this.stepSmooth = Math.max(0, (this.stepSmooth || 0) - dt * 4.5);
 
 		let speed = 4.3;
 		if (sprinting) speed = 5.6;
@@ -116,9 +135,11 @@ class Player {
 		} else {
 			b.vel.y -= 28 * dt;
 			if (b.vel.y < -60) b.vel.y = -60;
-			if (input.space && b.onGround) {
+			if (this.jumpBuffer > 0 && (b.onGround || this.coyote > 0)) {
 				b.vel.y = 8.4;
 				b.onGround = false;
+				this.coyote = 0;
+				this.jumpBuffer = 0;
 				this.exhaustion += sprinting ? 0.2 : 0.05;
 			}
 		}
@@ -138,6 +159,7 @@ class Player {
 		// cobwebs hold you: you drop slowly instead of falling, and there is no fall damage
 		if (b.inWeb) { b.vel.x *= 0.12; b.vel.z *= 0.12; if (b.vel.y < -0.4) b.vel.y = -0.4; this.fallStart = null; }
 		b.move(dt);
+		if (b.stepUp) this.stepSmooth = Math.min(0.6, (this.stepSmooth || 0) + b.stepUp);
 		if (sneakSave && !this.groundBelow()) {
 			// undo horizontal movement that would walk off an edge
 			b.pos.x = preX; b.pos.z = preZ;
@@ -187,7 +209,17 @@ class Player {
 		if (this.regenTimer >= 4) {
 			this.regenTimer = 0;
 			if (this.hunger >= 18 && this.hp < this.maxHp) { this.hp = Math.min(this.maxHp, this.hp + 1); this.exhaustion += 3; this.changed = true; }
-			if (this.hunger <= 0 && this.hp > 1) { this.hp -= 1; this.changed = true; }
+			// starving never takes you below the difficulty's floor
+			if (this.hunger <= 0 && this.hp > difficultyOf(this.world).starveAt) { this.hp -= 1; this.changed = true; }
+		}
+		// peaceful: wounds close on their own and hunger refills
+		if (difficultyOf(this.world).damage === 0) {
+			this.peaceT += dt;
+			if (this.peaceT > 0.6) {
+				this.peaceT = 0;
+				if (this.hp < this.maxHp) { this.hp += 1; this.changed = true; }
+				else if (this.hunger < 20) { this.hunger += 1; this.saturation = Math.min(this.hunger, this.saturation + 1); this.changed = true; }
+			}
 		}
 
 		// drowning
@@ -270,6 +302,12 @@ class Player {
 
 	damage(n, type) {
 		if (this.dead || this.isCreative()) return;
+		// difficulty: monsters' blows are weaker on Easy and never land on Peaceful
+		const D = difficultyOf(this.world);
+		if (type === 'mob' || type === 'arrow') {
+			if (D.damage === 0) return;
+			n = Math.max(0.5, Math.round(n * D.damage * 2) / 2);   // whole hearts and halves only
+		}
 		if (type !== 'drown' && type !== 'starve' && type !== 'suffocate') {
 			// armor reduces physical damage
 			const pts = this.armorPoints();
@@ -337,6 +375,7 @@ class Player {
 			hp: this.hp, hunger: this.hunger, saturation: this.saturation, air: this.air,
 			gameMode: this.gameMode, spawn: { ...this.spawn },
 			inv: this.inv.slots, armor: this.armor.slots, selected: this.selected,
+			adv: this.adv, waypoint: this.waypoint, deathPoint: this.deathPoint,
 		};
 	}
 	deserialize(d) {
@@ -350,6 +389,9 @@ class Player {
 		this.inv.slots = d.inv || new Array(36).fill(null);
 		this.armor.slots = d.armor || new Array(4).fill(null);
 		this.selected = d.selected || 0;
+		this.adv = d.adv || {};
+		this.waypoint = d.waypoint || null;
+		this.deathPoint = d.deathPoint || null;
 		this.changed = true;
 	}
 }

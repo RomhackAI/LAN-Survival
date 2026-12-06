@@ -2,6 +2,15 @@
    Three geometry buckets per chunk: opaque, cutout, water. */
 'use strict';
 
+/** Double a typed buffer's capacity (the old contents are kept). */
+function growTyped(a, T) {
+	const b = new T(a.length * 2);
+	b.set(a);
+	return b;
+}
+const WHITE = [1, 1, 1];
+const FRONT3 = [[0, 0, 1], [1, 0, 0], [0, 0, -1], [-1, 0, 0]];   // facing index -> front direction
+
 /* ------------------------------------------------------------------ materials */
 const Mesher = {
 	_uniforms: null,
@@ -146,26 +155,55 @@ const Mesher = {
 	},
 
 	/* ---------------------------------------------------------- build */
+	/** Copy this chunk and a one-block border from its neighbours into flat arrays.
+	    A mesh makes tens of thousands of block and light lookups around faces; array
+	    reads are several times cheaper than the world's keyed lookups. Returns null
+	    * (and the world lookups stay in use) when the neighbours are not generated. */
+	snapshot(c, world) {
+		const P = CHUNK + 2, H = WORLD_H;
+		const pad = this._pad || (this._pad = { b: new Uint8Array(P * H * P), s: new Uint8Array(P * H * P), l: new Uint8Array(P * H * P) });
+		const nb = [];
+		for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+			if (!dx && !dz) continue;
+			const n = world.chunks.get(ckey(c.cx + dx, c.cz + dz));
+			if (!n || !n.generated) return null;
+			nb[(dx + 1) * 3 + (dz + 1)] = n;
+		}
+		for (let x = -1; x <= CHUNK; x++) for (let z = -1; z <= CHUNK; z++) {
+			const inX = x >= 0 && x < CHUNK, inZ = z >= 0 && z < CHUNK;
+			const src = inX && inZ ? c : nb[((x < 0 ? 0 : x >= CHUNK ? 2 : 1)) * 3 + (z < 0 ? 0 : z >= CHUNK ? 2 : 1)];
+			const off = ((x + 1) * P + (z + 1)) * H;
+			const so = (x & 15) + (z & 15) * CHUNK;
+			for (let y = 0; y < H; y++) {
+				const i = y * CHUNK * CHUNK + so;
+				pad.b[off + y] = src.blocks[i]; pad.s[off + y] = src.sky[i]; pad.l[off + y] = src.light[i];
+			}
+		}
+		const ox = c.cx * CHUNK, oz = c.cz * CHUNK;
+		return {
+			b: (x, y, z) => y < 0 || y >= H ? 0 : pad.b[((x - ox + 1) * P + (z - oz + 1)) * H + y],
+			s: (x, y, z) => y >= H ? 15 : y < 0 ? 0 : pad.s[((x - ox + 1) * P + (z - oz + 1)) * H + y],
+			l: (x, y, z) => y < 0 || y >= H ? 0 : pad.l[((x - ox + 1) * P + (z - oz + 1)) * H + y],
+		};
+	},
+
 	buildChunk(world, c) {
 		if (!this.CULL_SAME) {
 			this.CULL_SAME = new Set([blkId('glass'), blkId('glass_pane'), blkId('leaves_oak'), blkId('leaves_pine'), blkId('ice')]);
 		}
 		const buckets = {
-			opaque: { pos: [], uv: [], lig: [], idx: [], tin: [] },
-			cutout: { pos: [], uv: [], lig: [], idx: [], tin: [] },
-			foliage: { pos: [], uv: [], lig: [], idx: [], tin: [] },
-			water: { pos: [], uv: [], lig: [], idx: [], tin: [] },
-			lava: { pos: [], uv: [], lig: [], idx: [], tin: [] },
+			opaque: this.newBucket(), cutout: this.newBucket(), foliage: this.newBucket(), water: this.newBucket(), lava: this.newBucket(),
 		};
 		const blocks = c.blocks;
 		const ox = c.cx * CHUNK, oz = c.cz * CHUNK;
-		const getB = (x, y, z) => world.getBlock(x, y, z);
-		const getSky = (x, y, z) => world.getSky(x, y, z);
-		const getBL = (x, y, z) => world.getBlockLight(x, y, z);
+		let getB = (x, y, z) => world.getBlock(x, y, z);
+		let getSky = (x, y, z) => world.getSky(x, y, z);
+		let getBL = (x, y, z) => world.getBlockLight(x, y, z);
+		const fastGet = this.snapshot(c, world);
+		if (fastGet) { getB = fastGet.b; getSky = fastGet.s; getBL = fastGet.l; }
 
 		// biome tint per column (grass tops, leaves, plants)
-		const BIOME_TINT = {
-			plains: [1.03, 1.0, 0.72], forest: [0.9, 1.06, 0.84], snowy: [0.74, 0.88, 0.95],
+		const BIOME_TINT = {			plains: [1.03, 1.0, 0.72], forest: [0.9, 1.06, 0.84], snowy: [0.74, 0.88, 0.95],
 			mountains: [0.87, 0.98, 0.84], desert: [1.05, 1.0, 0.75], beach: [1.03, 1.0, 0.78],
 			ocean: [1.0, 1.0, 1.0],
 		};
@@ -196,8 +234,9 @@ const Mesher = {
 					const def = B.list[id];
 					if (!def) continue;
 					const wx = ox + lx, wz = oz + lz;
-					const meta = world.meta.get(bkey(wx, y, wz));
 					const shape = def.shape;
+					// plain cubes, plants and fluids carry no meta: skip the lookup for them
+					const meta = def.noMeta ? null : world.meta.get(bkey(wx, y, wz));
 					if (id === torchId || id === campfireId) {
 						c.emitters.push([wx, y, wz, 'flame']);
 					} else if (id === furnLit || id === smLit || id === blastLit) {
@@ -239,17 +278,14 @@ const Mesher = {
 	},
 
 	makeMesh(b, mat, ox, oz) {
-		if (b.idx.length === 0) return null;
+		if (b.ni === 0) return null;
 		const g = new THREE.BufferGeometry();
-		g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(b.pos), 3));
-		g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(b.uv), 2));
-		const lig = new Uint8Array(b.lig.length);
-		for (let i = 0; i < b.lig.length; i++) lig[i] = Math.max(0, Math.min(255, Math.round(b.lig[i] * 255)));
-		g.setAttribute('alight', new THREE.BufferAttribute(lig, 3, true));
-		const tin = new Uint8Array(b.tin.length);
-		for (let i = 0; i < b.tin.length; i++) tin[i] = Math.max(0, Math.min(255, Math.round((b.tin[i] === undefined ? 1 : b.tin[i]) * 255)));
-		g.setAttribute('color', new THREE.BufferAttribute(tin, 3, true));
-		g.setIndex(b.idx);
+		g.setAttribute('position', new THREE.BufferAttribute(b.pos.subarray(0, b.nv * 3), 3));
+		g.setAttribute('uv', new THREE.BufferAttribute(b.uv.subarray(0, b.nv * 2), 2));
+		// light and tint were written as bytes already (normalized attributes)
+		g.setAttribute('alight', new THREE.BufferAttribute(b.lig.subarray(0, b.nv * 3), 3, true));
+		g.setAttribute('color', new THREE.BufferAttribute(b.tin.subarray(0, b.nv * 3), 3, true));
+		g.setIndex(new THREE.BufferAttribute(b.idx.subarray(0, b.ni), 1));
 		g.computeBoundingSphere();
 		const mesh = new THREE.Mesh(g, mat);
 		mesh.position.set(ox, 0, oz);
@@ -269,104 +305,165 @@ const Mesher = {
 	},
 	disposeChunk(c) { this.disposeChunkMeshes(c); c.meshed = false; },
 
+	/* ---------------------------------------------------------- geometry buffers */
+	/** One chunk's worth of geometry, written vertex by vertex into typed arrays. The
+	    old version pushed every number onto plain lists (about 130,000 pushes per
+	    chunk) and copied them afterwards; writing in place roughly halves the work. */
+	newBucket() {
+		const B = {
+			pos: new Float32Array(4096), uv: new Float32Array(4096), lig: new Uint8Array(4096), tin: new Uint8Array(4096), idx: new Uint32Array(8192), nv: 0, ni: 0,
+			/** Add one vertex; returns its index. Light and tint are 0..1 and stored as bytes. */
+			vert(px, py, pz, u, v, sky, blk, shade, r, g, b) {
+				const n = this.nv;
+				if (n * 3 + 3 > this.pos.length) {
+					this.pos = growTyped(this.pos, Float32Array); this.lig = growTyped(this.lig, Uint8Array); this.tin = growTyped(this.tin, Uint8Array);
+				}
+				if (n * 2 + 2 > this.uv.length) this.uv = growTyped(this.uv, Float32Array);
+				const i3 = n * 3, i2 = n * 2;
+				this.pos[i3] = px; this.pos[i3 + 1] = py; this.pos[i3 + 2] = pz;
+				this.uv[i2] = u; this.uv[i2 + 1] = v;
+				this.lig[i3] = sky > 1 ? 255 : sky * 255; this.lig[i3 + 1] = blk > 1 ? 255 : blk * 255; this.lig[i3 + 2] = shade > 1 ? 255 : shade * 255;
+				this.tin[i3] = r > 1 ? 255 : r * 255; this.tin[i3 + 1] = g > 1 ? 255 : g * 255; this.tin[i3 + 2] = b > 1 ? 255 : b * 255;
+				this.nv = n + 1;
+				return n;
+			},
+			/** Two triangles over the last four vertices (anisotropy-corrected order). */
+			quad(vi) {
+				if (this.ni + 6 > this.idx.length) this.idx = growTyped(this.idx, Uint32Array);
+				const a = this.idx, n = this.ni;
+				a[n] = vi; a[n + 1] = vi + 1; a[n + 2] = vi + 2; a[n + 3] = vi; a[n + 4] = vi + 2; a[n + 5] = vi + 3;
+				this.ni = n + 6;
+			},
+			quadFlip(vi) {
+				if (this.ni + 6 > this.idx.length) this.idx = growTyped(this.idx, Uint32Array);
+				const a = this.idx, n = this.ni;
+				a[n] = vi + 1; a[n + 1] = vi + 2; a[n + 2] = vi + 3; a[n + 3] = vi + 1; a[n + 4] = vi + 3; a[n + 5] = vi;
+				this.ni = n + 6;
+			},
+		};
+		return B;
+	},
+
 	/* ---------------------------------------------------------- cube */
-	emitCube(buckets, world, x, y, z, id, def, meta, getB, getSky, getBL, tint) {
-		const bucket = def.name === 'glass' || def.name === 'glass_pane' || def.name === 'spawner' || def.name === 'leaves_oak' || def.name === 'leaves_pine' || def.name === 'ice' ? buckets.cutout : buckets.opaque;
-		const isCactus = def.shape === 'cactus';
+	/** Everything the mesher needs about a block def, resolved once. */
+	meshInfo(def) {
+		if (def._m) return def._m;
 		const tiles = def.tiles;
-		const tileTop = TileIndex[tiles.top || tiles.all], tileSide = TileIndex[tiles.side || tiles.all], tileBottom = TileIndex[tiles.bottom || tiles.all];
+		const cut = def.name === 'glass' || def.name === 'glass_pane' || def.name === 'spawner' || def.name === 'leaves_oak' || def.name === 'leaves_pine' || def.name === 'ice';
+		def._m = {
+			cutout: cut,
+			tileTop: TileIndex[tiles.top || tiles.all], tileSide: TileIndex[tiles.side || tiles.all], tileBottom: TileIndex[tiles.bottom || tiles.all],
+			tileFront: def.frontTile && tiles.front ? TileIndex[tiles.front] : -1,
+			tinted: def.name === 'grass' || def.name.startsWith('leaves'),
+		};
+		return def._m;
+	},
+
+	/** UV rect of a tile, cached per tile index. */
+	uvOf(idx) {
+		const c = this._uvc || (this._uvc = []);
+		return c[idx] || (c[idx] = tileUV(idx));
+	},
+
+	/** For every face and corner: the block-relative offsets of the cell in front of
+	    the face and of its two side and one diagonal neighbours (9 numbers each). */
+	lightLookup() {
+		if (this._lk) return this._lk;
+		const lk = [];
+		for (let f = 0; f < 6; f++) {
+			const n = this.FACES[f].n, axes = [];
+			for (let a = 0; a < 3; a++) if (n[a] === 0) axes.push(a);
+			lk[f] = this.FACES[f].c.map((corner) => {
+				const t1 = [0, 0, 0], t2 = [0, 0, 0];
+				t1[axes[0]] = corner[axes[0]] ? 1 : -1;
+				t2[axes[1]] = corner[axes[1]] ? 1 : -1;
+				return [n[0] + t1[0], n[1] + t1[1], n[2] + t1[2], n[0] + t2[0], n[1] + t2[1], n[2] + t2[2], n[0] + t1[0] + t2[0], n[1] + t1[1] + t2[1], n[2] + t1[2] + t2[2]];
+			});
+		}
+		this._lk = lk;
+		return lk;
+	},
+
+	emitCube(buckets, world, x, y, z, id, def, meta, getB, getSky, getBL, tint) {
+		const m = this.meshInfo(def);
+		const bucket = m.cutout ? buckets.cutout : buckets.opaque;
+		const isCactus = def.shape === 'cactus';
 		const facing = meta ? meta.facing || 0 : 0;
-		const frontDir = [[0, 0, 1], [1, 0, 0], [0, 0, -1], [-1, 0, 0]][facing];
+		const front = FRONT3[facing];
 		const inset = isCactus ? 1 / 16 : 0;
+		const cullSame = this.CULL_SAME.has(id);
+		const T = tint && m.tinted ? tint : WHITE;
 
 		for (let f = 0; f < 6; f++) {
 			const face = this.FACES[f];
-			const nx = x + face.n[0], ny = y + face.n[1], nz = z + face.n[2];
-			const nid = ny < 0 ? 1 : getB(nx, ny, nz);
+			const ny = y + face.n[1];
+			const nid = ny < 0 ? 1 : getB(x + face.n[0], ny, z + face.n[2]);
 			if (OPAQUE[nid]) continue;
-			if (nid === id && this.CULL_SAME.has(id)) continue;
-			if (isCactus && face.n[1] === 0 && OPAQUE[nid]) continue;
+			if (cullSame && nid === id) continue;
 
 			// pick tile
 			let tIdx;
-			if (face.n[1] === 1) tIdx = tileTop;
-			else if (face.n[1] === -1) tIdx = tileBottom;
-			else if (def.frontTile && face.n[0] === frontDir[0] && face.n[2] === frontDir[2]) tIdx = TileIndex[tiles.front];
-			else tIdx = tileSide;
-			const uv = tileUV(tIdx);
+			if (face.n[1] === 1) tIdx = m.tileTop;
+			else if (face.n[1] === -1) tIdx = m.tileBottom;
+			else if (m.tileFront >= 0 && face.n[0] === front[0] && face.n[2] === front[2]) tIdx = m.tileFront;
+			else tIdx = m.tileSide;
+			const uv = this.uvOf(tIdx);
 
-			// per-vertex data
+			// per-vertex data (smooth light + ambient occlusion), written straight into the buffers
 			const light = this.faceLight(world, x, y, z, f, getB, getSky, getBL);
-			const pos = bucket.pos, uvs = bucket.uv, lig = bucket.lig, idx = bucket.idx, tin = bucket.tin;
-			const vi = pos.length / 3;
 			const lx = x & 15, lz = z & 15;
-			// grass tints its top AND side faces (sides carry the green overlay);
+			// grass tints its top AND side faces (sides carry the green overlay), never its underside;
 			// leaves tint every face
-			const useTint = tint && (f !== 3 && (def.name === 'grass' || def.name.startsWith('leaves')));
+			const useTint = T !== WHITE && f !== 3;
+			const u0 = uv.u0, u1 = uv.u1, v0 = uv.v0, v1 = uv.v1;
+			const top = face.n[1] !== 0;
+			let vi = 0;
 			for (let k = 0; k < 4; k++) {
 				const corner = face.c[k];
 				let px = corner[0], py = corner[1], pz = corner[2];
 				if (inset) { if (px === 1) px = 1 - inset; if (pz === 1) pz = 1 - inset; if (px === 0) px = inset; if (pz === 0) pz = inset; }
-				pos.push(lx + px, y + py, lz + pz);
 				// proportional uv mapping
 				let u, v;
-				if (face.n[1] !== 0) {
-					u = uv.u0 + corner[0] * (uv.u1 - uv.u0);
-					v = uv.v0 + corner[2] * (uv.v1 - uv.v0);
+				if (top) {
+					u = u0 + corner[0] * (u1 - u0);
+					v = v0 + corner[2] * (v1 - v0);
 				} else {
 					const t = face.n[0] !== 0 ? corner[2] : corner[0];
-					u = uv.u0 + t * (uv.u1 - uv.u0);
-					v = uv.v0 + corner[1] * (uv.v1 - uv.v0);
+					u = u0 + t * (u1 - u0);
+					v = v0 + corner[1] * (v1 - v0);
 				}
-				uvs.push(u, v);
-				lig.push(light[k][0], light[k][1], light[k][2]);
-				if (useTint) tin.push(tint[0], tint[1], tint[2]);
-				else tin.push(1, 1, 1);
+				const k3 = k * 3;
+				vi = bucket.vert(lx + px, y + py, lz + pz, u, v, light[k3], light[k3 + 1], light[k3 + 2], useTint ? tint[0] : 1, useTint ? tint[1] : 1, useTint ? tint[2] : 1);
 			}
 			// anisotropy-corrected triangles
-			const a0 = light[0][2], a1 = light[1][2], a2 = light[2][2], a3 = light[3][2];
-			if (a0 + a2 >= a1 + a3) idx.push(vi, vi + 1, vi + 2, vi, vi + 2, vi + 3);
-			else idx.push(vi + 1, vi + 2, vi + 3, vi + 1, vi + 3, vi);
+			if (light[2] + light[8] >= light[5] + light[11]) bucket.quad(vi - 3);
+			else bucket.quadFlip(vi - 3);
 		}
 	},
 
-	/** Smooth light + AO for the 4 corners of face f of block (x,y,z). */
+	/** Smooth light + AO for the 4 corners of face f of block (x,y,z): twelve numbers
+	    (sky, block light, shade per corner) in a shared scratch buffer. The old version
+	    allocated about thirty small arrays per face; a chunk has thousands of faces. */
 	faceLight(world, x, y, z, f, getB, getSky, getBL) {
-		const face = this.FACES[f];
-		const n = face.n;
-		const A = [x + n[0], y + n[1], z + n[2]];
-		const out = [];
-		// tangent axes (the two non-normal axes)
-		const axes = [];
-		for (let a = 0; a < 3; a++) if (n[a] === 0) axes.push(a);
+		const lk = this._lk || this.lightLookup();
+		const n = this.FACES[f].n, shadeF = this.SHADE[f];
+		const ax = x + n[0], ay = y + n[1], az = z + n[2];
+		const out = this._fl || (this._fl = new Float32Array(12));
 		for (let k = 0; k < 4; k++) {
-			const corner = face.c[k];
-			const t1 = [0, 0, 0], t2 = [0, 0, 0];
-			t1[axes[0]] = corner[axes[0]] ? 1 : -1;
-			t2[axes[1]] = corner[axes[1]] ? 1 : -1;
-			const s1 = [A[0] + t1[0], A[1] + t1[1], A[2] + t1[2]];
-			const s2 = [A[0] + t2[0], A[1] + t2[1], A[2] + t2[2]];
-			const cc = [A[0] + t1[0] + t2[0], A[1] + t1[1] + t2[1], A[2] + t1[2] + t2[2]];
-			const o1 = OPAQUE[getB(s1[0], s1[1], s1[2])];
-			const o2 = OPAQUE[getB(s2[0], s2[1], s2[2])];
-			const oc = OPAQUE[getB(cc[0], cc[1], cc[2])];
+			const o = lk[f][k];
+			const o1 = OPAQUE[getB(x + o[0], y + o[1], z + o[2])];
+			const o2 = OPAQUE[getB(x + o[3], y + o[4], z + o[5])];
+			const oc = OPAQUE[getB(x + o[6], y + o[7], z + o[8])];
 			const ao = (o1 && o2) ? 0 : 3 - (o1 + o2 + oc);
-			// average light of non-opaque cells around the corner
+			// average light of the non-opaque cells around the corner
 			let sSum = 0, bSum = 0, cnt = 0;
-			const cells = [A, s1, s2, cc];
-			for (let ci = 0; ci < 4; ci++) {
-				if (ci === 3 && o1 && o2) continue;
-				const cell = cells[ci];
-				const cid = getB(cell[0], cell[1], cell[2]);
-				if (OPAQUE[cid]) continue;
-				sSum += getSky(cell[0], cell[1], cell[2]);
-				bSum += getBL(cell[0], cell[1], cell[2]);
-				cnt++;
-			}
-			if (cnt === 0) { sSum = getSky(A[0], A[1], A[2]); bSum = getBL(A[0], A[1], A[2]); cnt = 1; }
-			const sky = (sSum / cnt) / 15, block = (bSum / cnt) / 15;
-			const shade = this.SHADE[f] * this.AO_F[ao];
-			out.push([sky, block, shade]);
+			if (!OPAQUE[getB(ax, ay, az)]) { sSum += getSky(ax, ay, az); bSum += getBL(ax, ay, az); cnt++; }
+			if (!o1) { sSum += getSky(x + o[0], y + o[1], z + o[2]); bSum += getBL(x + o[0], y + o[1], z + o[2]); cnt++; }
+			if (!o2) { sSum += getSky(x + o[3], y + o[4], z + o[5]); bSum += getBL(x + o[3], y + o[4], z + o[5]); cnt++; }
+			if (!(o1 && o2) && !oc) { sSum += getSky(x + o[6], y + o[7], z + o[8]); bSum += getBL(x + o[6], y + o[7], z + o[8]); cnt++; }
+			if (cnt === 0) { sSum = getSky(ax, ay, az); bSum = getBL(ax, ay, az); cnt = 1; }
+			const k3 = k * 3;
+			out[k3] = sSum / cnt / 15; out[k3 + 1] = bSum / cnt / 15; out[k3 + 2] = shadeF * this.AO_F[ao];
 		}
 		return out;
 	},
@@ -382,16 +479,11 @@ const Mesher = {
 		const sky = isLava ? 1 : getSky(x, y, z) / 15, bl = isLava ? 1 : getBL(x, y, z) / 15;
 		const topY = isIce ? 1 : 0.875;
 		const above = getB(x, y + 1, z);
+		const lx = x & 15, lz = z & 15;
 		const pushQuad = (corners, uvs, shade) => {
-			const vi = b.pos.length / 3;
-			const lx = x & 15, lz = z & 15;
-			for (let k = 0; k < 4; k++) {
-				b.pos.push(lx + corners[k][0], y + corners[k][1], lz + corners[k][2]);
-				b.uv.push(uvs[k][0], uvs[k][1]);
-				b.lig.push(sky, bl, shade);
-				b.tin.push(1, 1, 1);
-			}
-			b.idx.push(vi, vi + 1, vi + 2, vi, vi + 2, vi + 3);
+			const vi = b.nv;   // index of this quad's first vertex
+			for (let k = 0; k < 4; k++) b.vert(lx + corners[k][0], y + corners[k][1], lz + corners[k][2], uvs[k][0], uvs[k][1], sky, bl, shade, 1, 1, 1);
+			b.quad(vi);
 		};
 		const waterAbove = above === id;
 		if (!waterAbove && !OPAQUE[above]) {
@@ -423,7 +515,7 @@ const Mesher = {
 		const bucket = isPlant ? buckets.foliage : (def.name === 'ice' ? buckets.water : buckets.cutout);
 		const sky = getSky(x, y, z) / 15, bl = getBL(x, y, z) / 15;
 		const L = [sky, bl];
-		const T = tint || [1, 1, 1];
+		const T = tint || WHITE;
 		const shape = def.shape;
 		const tiles = def.tiles;
 		const tileOf = (t) => TileIndex[t] || 0;
@@ -482,15 +574,11 @@ const Mesher = {
 			else if (d[2] === -1) q = [[1, 0, 14 / 16], [0, 0, 14 / 16], [0, 1, 14 / 16], [1, 1, 14 / 16]];
 			else if (d[0] === 1) q = [[2 / 16, 0, 1], [2 / 16, 0, 0], [2 / 16, 1, 0], [2 / 16, 1, 1]];
 			else q = [[14 / 16, 0, 0], [14 / 16, 0, 1], [14 / 16, 1, 1], [14 / 16, 1, 0]];
-			const vi = bucket.pos.length / 3;
-			const lxl = x & 15, lzl = z & 15;
-			for (let k = 0; k < 4; k++) {
-				bucket.pos.push(lxl + q[k][0], y + q[k][1], lzl + q[k][2]);
-				bucket.uv.push(k === 0 || k === 3 ? uv.u0 : uv.u1, k < 2 ? uv.v0 : uv.v1);
-				bucket.lig.push(L[0], L[1], 0.95);
-				bucket.tin.push(1, 1, 1);
-			}
-			bucket.idx.push(vi, vi + 1, vi + 2, vi, vi + 2, vi + 3);
+			const lx = x & 15, lz = z & 15;
+			const uvs = [[uv.u0, uv.v0], [uv.u1, uv.v0], [uv.u1, uv.v1], [uv.u0, uv.v1]];
+			const vi = bucket.nv;
+			for (let k = 0; k < 4; k++) bucket.vert(lx + q[k][0], y + q[k][1], lz + q[k][2], uvs[k][0], uvs[k][1], L[0], L[1], 0.95, T[0], T[1], T[2]);
+			bucket.quad(vi);
 		} else if (shape === 'door') {
 			const t = tileOf(tiles.side);
 			const f = meta ? meta.facing || 0 : 0;
@@ -530,7 +618,7 @@ const Mesher = {
 		} else if (shape === 'campfire') {
 			const t = tileOf('campfire_log');
 			this.emitBox(bucket, x, y, z, [1 / 16, 0, 1 / 16, 15 / 16, 4 / 16, 15 / 16], t, t, t, null, 0, L);
-			this.emitCross(bucket, x, y + 3 / 16, z, tileOf('flame'), [Math.max(sky, 1), 1], [1, 1, 1], 0.6, 0.75);
+			this.emitCross(bucket, x, y + 3 / 16, z, tileOf('flame'), [Math.max(sky, 1), 1], WHITE, 0.6, 0.75);
 		} else if (shape === 'sign') {
 			const t = tileOf(tiles.all);
 			this.emitBox(bucket, x, y, z, [7 / 16, 0, 7 / 16, 9 / 16, 10 / 16, 9 / 16], t, t, t, null, 0, L);
@@ -567,7 +655,7 @@ const Mesher = {
 
 	/** Emit a sub-box with proportional UVs (correct for slabs, torches, chests...). */
 	emitBox(bucket, x, y, z, b, tileTopIdx, tileSideIdx, tileBottomIdx, tileFrontIdx, facing, L, tint, thinSides, slabTop, doorHalf) {
-		const T = tint || [1, 1, 1];
+		const T = tint || WHITE;
 		const [x0, y0, z0, x1, y1, z1] = b;
 		const fd = [[0, 0, 1], [1, 0, 0], [0, 0, -1], [-1, 0, 0]][facing || 0];
 		const quads = [
@@ -584,10 +672,10 @@ const Mesher = {
 			if (doorHalf) tile = doorHalf === 'top' ? tileTopIdx : tileBottomIdx;
 			else if (tileFrontIdx && q.f[0] === fd[0] && q.f[2] === fd[2]) tile = tileFrontIdx;
 			const uv = tileUV(tile);
-			const vi = bucket.pos.length / 3;
+			const shade = q.f[1] === 1 ? 1.0 : q.f[1] === -1 ? 0.55 : 0.82;
+			const vi = bucket.nv;
 			for (let k = 0; k < 4; k++) {
 				const c = q.c[k];
-				bucket.pos.push(lx + c[0], y + c[1], lz + c[2]);
 				let u, v;
 				if (q.f[1] !== 0) {
 					u = uv.u0 + c[0] * (uv.u1 - uv.u0);
@@ -597,18 +685,15 @@ const Mesher = {
 					u = uv.u0 + t * (uv.u1 - uv.u0);
 					v = uv.v0 + c[1] * (uv.v1 - uv.v0);
 				}
-				bucket.uv.push(u, v);
-				const shade = q.f[1] === 1 ? 1.0 : q.f[1] === -1 ? 0.55 : 0.82;
-				bucket.lig.push(L[0], L[1], shade);
-				bucket.tin.push(T[0], T[1], T[2]);
+				bucket.vert(lx + c[0], y + c[1], lz + c[2], u, v, L[0], L[1], shade, T[0], T[1], T[2]);
 			}
-			bucket.idx.push(vi, vi + 1, vi + 2, vi, vi + 2, vi + 3);
+			bucket.quad(vi);
 		}
 	},
 
 	emitCross(bucket, x, y, z, tileIdx, L, tint, yStart, yEnd) {
 		const uv = tileUV(tileIdx);
-		const T = tint || [1, 1, 1];
+		const T = tint || WHITE;
 		yStart = yStart || 0; yEnd = yEnd || 1;
 		const lx = x & 15, lz = z & 15;
 		const quads = [
@@ -616,17 +701,11 @@ const Mesher = {
 			[[0.15, 0.85], [0.85, 0.15]],
 		];
 		for (const [[ax, az], [bx, bz]] of quads) {
-			const vi = bucket.pos.length / 3;
-			const c = [
-				[ax, yStart, az], [bx, yStart, bz], [bx, yEnd, bz], [ax, yEnd, az],
-			];
-			for (let k = 0; k < 4; k++) {
-				bucket.pos.push(lx + c[k][0], y + c[k][1], lz + c[k][2]);
-				bucket.uv.push(k === 0 || k === 3 ? uv.u0 : uv.u1, k < 2 ? uv.v0 : uv.v1);
-				bucket.lig.push(L[0], L[1], 1.0);
-				bucket.tin.push(T[0], T[1], T[2]);
-			}
-			bucket.idx.push(vi, vi + 1, vi + 2, vi, vi + 2, vi + 3);
+			const vi = bucket.vert(lx + ax, y + yStart, lz + az, uv.u0, uv.v0, L[0], L[1], 1, T[0], T[1], T[2]);
+			bucket.vert(lx + bx, y + yStart, lz + bz, uv.u1, uv.v0, L[0], L[1], 1, T[0], T[1], T[2]);
+			bucket.vert(lx + bx, y + yEnd, lz + bz, uv.u1, uv.v1, L[0], L[1], 1, T[0], T[1], T[2]);
+			bucket.vert(lx + ax, y + yEnd, lz + az, uv.u0, uv.v1, L[0], L[1], 1, T[0], T[1], T[2]);
+			bucket.quad(vi);
 		}
 	},
 

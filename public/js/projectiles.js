@@ -157,8 +157,10 @@ class Projectiles {
 							if (p.owner === 'player' || p.owner === 'mob') {
 								const dxn = p.vx, dzn = p.vz;
 								const l = Math.hypot(dxn, dzn) || 1;
+								const wasAlive = m.dieT < 0;
 								if (p.type === 'arrow') m.takeDamage(p.damage, { x: dxn / l, z: dzn / l }, player);
 								else m.takeDamage(1, { x: dxn / l, z: dzn / l }, player);
+								if (p.owner === 'player' && !m.def.passive && this.onHitMob) this.onHitMob(m, wasAlive && m.dieT >= 0);
 								if (p.type === 'snowball') m.body.vel.y += 4;
 								if (p.type === 'potion') m.addEffect && m.addEffect(p.potion);
 								hit = true;

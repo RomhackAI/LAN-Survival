@@ -76,6 +76,15 @@ class Game {
 
 	audioNudge() { Sfx.init(); Sfx.resume(); }
 
+	/** Capture the mouse. Browsers only allow it right after a user gesture and reject
+	    silently otherwise (or with a promise rejection, which must be swallowed). */
+	lockPointer() {
+		try {
+			const r = this.canvas.requestPointerLock();
+			if (r && typeof r.catch === 'function') r.catch(() => {});
+		} catch (e) { /* not allowed right now: the next click on the canvas will do it */ }
+	}
+
 	/* ================================================================ input */
 	bindInput() {
 		const canvas = this.canvas;
@@ -83,13 +92,25 @@ class Game {
 			this.audioNudge();
 			if (e.repeat) return;
 			this.keys[e.code] = true;
+			// double-tap W to sprint (as well as holding R)
+			if (e.code === 'KeyW') {
+				const now = performance.now();
+				if (now - (this._lastW || 0) < 300) this.sprintLatch = true;
+				this._lastW = now;
+			}
 			if (this.state !== 'playing') {
-				if (e.code === 'Escape' && (UI.open === 'settings' || UI.open === 'pause') && this.world) this.setPaused(false);
+				// from the pause menu: Esc backs out of help, advancements and settings one step at a time
+				if (e.code === 'Escape' && this.world && this.state === 'paused') {
+					if (UI.open === 'help') UI.backFromHelp();
+					else if (UI.open === 'adv') UI.show('pause');
+					else if (UI.open === 'settings') UI.backFromSettings();   // back to the pause menu it came from
+					else if (UI.open === 'pause') this.setPaused(false);
+				}
 				return;
 			}
 			// screens first
 			if (UI.open) {
-				if (e.code === 'Escape' || ((e.code === 'KeyE' || e.code === 'KeyI') && UI.open !== 'sign')) { UI.close(); e.preventDefault(); }
+				if (e.code === 'Escape' || ((e.code === 'KeyE' || e.code === 'KeyI') && UI.open !== 'sign') || (e.code === 'KeyL' && UI.open === 'adv')) { UI.close(); e.preventDefault(); }
 				return;
 			}
 			if (this.player && this.player.dead) return;
@@ -107,12 +128,14 @@ class Game {
 				case 'KeyQ': this.dropHeld(); break;
 				case 'KeyF': this.cameraMode = (this.cameraMode + 1) % 3; break;
 				case 'KeyM': UI.toggleMinimap(); break;
+				case 'KeyL': UI.buildAdvancementsScreen(); UI.show('adv'); break;
+				case 'KeyB': UI.toast(Nav.toggleWaypoint(this)); break;
 				case 'F3': this.debugOn = !this.debugOn; UI.setDebugVisible(this.debugOn); e.preventDefault(); break;
 				case 'Digit1': case 'Digit2': case 'Digit3': case 'Digit4': case 'Digit5':
 				case 'Digit6': case 'Digit7': case 'Digit8': case 'Digit9':
 					this.selectSlot(parseInt(e.code.slice(5)) - 1);
 					break;
-				case 'Space': this.input.spaceTapped = true; break;
+				case 'Space': this.input.spaceTapped = true; this._jumpQueued = 0.14; break;   // a quick tap still jumps, even between two frames
 			}
 			e.preventDefault();
 		});
@@ -123,10 +146,10 @@ class Game {
 		canvas.addEventListener('mousedown', (e) => {
 			this.audioNudge();
 			if (this.state !== 'playing' || UI.open || (this.player && this.player.dead)) {
-				if (!locked() && this.state === 'playing' && !UI.open) canvas.requestPointerLock();
+				if (!locked() && this.state === 'playing' && !UI.open) this.lockPointer();
 				return;
 			}
-			if (!locked()) { canvas.requestPointerLock(); return; }
+			if (!locked()) { this.lockPointer(); return; }
 			if (e.button === 0) { this.mouse.lmb = true; this.primaryAction(); }
 			else if (e.button === 2) { this.mouse.rmb = true; this.useAction(); }
 			else if (e.button === 1) { this.pickBlock(); e.preventDefault(); }		});
@@ -167,6 +190,8 @@ class Game {
 				this.setPaused(true);
 			}
 		});
+		// a refused lock request is not an error (it simply needs a click)
+		document.addEventListener('pointerlockerror', () => {});
 	}
 
 	selectSlot(i) {
@@ -227,6 +252,7 @@ class Game {
 
 		this.worldName = opts.name;
 		this.world = new World(opts.seed, this.scene);
+		this.world.difficulty = opts.save ? (opts.save.difficulty || 'normal') : (DIFFICULTY[opts.difficulty] ? opts.difficulty : 'normal');
 		this.world.renderDist = UI.settings.renderDist;
 		this.player = new Player(this.world);
 		this.drops = new DropManager(this.world, this.scene);
@@ -244,7 +270,7 @@ class Game {
 		};
 		this.world.onSpawnerTrigger = (x, y, z, kind) => {
 			const type = MOB_DEFS[kind] ? kind : 'zombie';   // dungeons hold zombies, skeletons or spiders; mineshafts cave spiders
-			if (this.mobs.nearCount(x, z, 9) < 5) {
+			if (this.mobs.nearCount(x, z, 9) < 5 && this.mobs.hostileCount() < difficultyOf(this.world).hostiles) {
 				for (let i = 0; i < 2; i++) {
 					const a = Math.random() * Math.PI * 2;
 					this.mobs.spawn(type, x + Math.cos(a) * 2.5, y + 1, z + Math.sin(a) * 2.5);
@@ -260,6 +286,7 @@ class Game {
 		};
 		// TNT caught in an explosion goes off a moment later
 		this.world.onTntChain = (x, y, z) => this.projectiles.igniteTnt(x, y, z, this.world, 0.25 + Math.random() * 0.5);
+		this.projectiles.onHitMob = (mob, killed) => { Advancements.flag(this, 'arrowhit'); if (killed) Advancements.flag(this, 'killed'); };
 		this.world.onLavaHarden = (x, y, z) => {
 			const p = this.player.pos;
 			if (Math.hypot(x - p.x, z - p.z) > 24) return;
@@ -294,10 +321,10 @@ class Game {
 		if (!saveData && this.player.gameMode === 'survival') {
 			// nothing: punch trees, Minecraft-style
 		}
-		if (!saveData) {
-			this.mobs.initialPopulate(this.player);
-			this.mobs.populateVillages(this.player, this.world.rng);
-		}
+		// animals around the player from the first moment, in a loaded world as much as in a new one
+		this.mobs.initialPopulate(this.player);
+		if (!saveData) this.mobs.populateVillages(this.player, this.world.rng);
+		this.mobs.applyDifficulty();   // a Peaceful world starts without a monster in it
 		this.buildPlayerModel();
 
 		this.state = 'playing';
@@ -308,12 +335,18 @@ class Game {
 		this.lastHp = this.player.hp;
 		this.world.saveDirty = false;
 		if (this.spawnVillage) {
-			UI.toast('You wake up beside a village. Right-click a villager to trade.');
+			// a line that says where you are and where to look next
+			const fresh = !saveData && Advancements.nextGoal(this.player);
+			UI.toast('You wake up beside a village at dawn.' + (fresh ? ' Your first goal is at the top left.' : ' Right-click a villager to trade.'));
 			this.spawnVillage.found = true;
+			if (!saveData) Advancements.flag(this, 'found:village');
 			this.spawnVillage = null;
+		} else if (!saveData && Advancements.nextGoal(this.player)) {
+			UI.toast('You wake at dawn. Your first goal is at the top left - E opens your inventory and the recipe book.');
 		}
 		this.playTime = 0;
 		this._portalLock = false;
+		this.lockPointer();   // usually refused (the click on "create world" was too long ago), but harmless
 	}
 
 	findGround(x, z, fromY) {
@@ -393,13 +426,14 @@ class Game {
 	}
 
 	quitToTitle() {
-		if (this.world) this.saveNow();
+		const saved = this.world ? this.saveNow() : Promise.resolve(false);
 		this.disposeWorld();
 		this.state = 'title';
 		UI.close();
 		UI.showHUD(false);
 		if (document.pointerLockElement) { this._suppressPause = true; document.exitPointerLock(); setTimeout(() => this._suppressPause = false, 100); }
-		UI.refreshWorlds();
+		// list the worlds once the save has landed: the one just left has to be in the list
+		saved.then(() => { if (this.state === 'title') UI.refreshWorlds(); });
 		UI.show('title');
 	}
 
@@ -414,7 +448,7 @@ class Game {
 		} else {
 			UI.close();
 			this.state = 'playing';
-			if (!silent) this.canvas.requestPointerLock();
+			if (!silent) this.lockPointer();
 		}
 	}
 
@@ -430,14 +464,15 @@ class Game {
 		}
 		const p = this.player.pos;
 		this.player.body.pos.y = this.findGround(Math.floor(p.x), Math.floor(p.z), Math.floor(p.y) + 6) + 0.01;
-		this.canvas.requestPointerLock();
+		this.lockPointer();
 	}
 
 	saveNow() {
-		if (!this.world) return;
+		if (!this.world) return Promise.resolve(false);
 		const data = serializeWorld(this.worldName, this.world, this.player, { playTime: this.playTime });
-		SaveDB.saveWorld(data);
+		const done = SaveDB.saveWorld(data);
 		this.world.saveDirty = false;
+		return done;
 	}
 
 	/* ================================================================ actions */
@@ -483,7 +518,9 @@ class Game {
 		const p = this.player.body.pos;
 		const dx = mob.pos.x - p.x, dz = mob.pos.z - p.z;
 		const l = Math.hypot(dx, dz) || 1;
+		const wasAlive = mob.dieT < 0;
 		mob.takeDamage(dmg, { x: dx / l, z: dz / l }, this.player);
+		if (wasAlive && mob.dieT >= 0 && !mob.def.passive) Advancements.flag(this, 'killed');
 		if (crit) this.effects.burst(mob.pos.x, mob.pos.y + mob.def.h * 0.8, mob.pos.z, [255, 240, 120], 8, 1.5, 1.5);
 		// durability
 		if (stack && (tool.tool || tool.armor)) {
@@ -529,6 +566,7 @@ class Game {
 				mob.tamed = true; mob.angry = 0;
 				this.effects.heartParticles(mob.pos.x, mob.pos.y + 0.9, mob.pos.z);
 				UI.toast(mob.name ? `${mob.name} is tamed!` : 'The wolf is tamed!');
+				Advancements.flag(this, 'tamed');
 			}
 			this._lastStatsChanged = true;
 			return true;
@@ -659,6 +697,7 @@ class Game {
 		P.open = true;
 		for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) w.setBlock(P.x + a, P.y, P.z + b, blkId('end_portal'));
 		Sfx.play('levelup', 1);
+		Advancements.flag(this, 'portal');
 		UI.toast('The end portal opens with a sigh of ancient air.');
 	}
 
@@ -691,6 +730,7 @@ class Game {
 		UI.sleepFade(() => {
 			this.world.time = 0.02;
 			this.player.spawn = { x: hit.x + 0.5, y: hit.y + 1, z: hit.z + 0.5 };
+			Advancements.flag(this, 'slept');
 			UI.toast('You slept through the night. Spawn point set.');
 		});
 	}
@@ -950,10 +990,13 @@ class Game {
 	}
 
 	entityBlocks(t, def) {
-		const boxes = def.boxes ? [[t.x + def.boxes[0][0], t.y + def.boxes[0][1], t.z + def.boxes[0][2], t.x + def.boxes[0][3], t.y + def.boxes[0][4], t.z + def.boxes[0][5]]]
+		// (a list of boxes: the loop below used to run over the numbers of a single box
+		// instead, so nothing was ever blocked and blocks landed inside players and mobs)
+		const box = def.boxes ? [t.x + def.boxes[0][0], t.y + def.boxes[0][1], t.z + def.boxes[0][2], t.x + def.boxes[0][3], t.y + def.boxes[0][4], t.z + def.boxes[0][5]]
 			: def.shape === 'slab' ? [t.x, t.y, t.z, t.x + 1, t.y + 0.5, t.z + 1]
 			: def.shape === 'chest' ? [t.x + 0.07, t.y, t.z + 0.07, t.x + 0.93, t.y + 0.9, t.z + 0.93]
 			: [t.x, t.y, t.z, t.x + 1, t.y + 1, t.z + 1];
+		const boxes = [box];
 		const ents = [this.player.body, ...this.mobs.mobs.map((m) => m.body)];
 		for (const b of ents) {
 			const bb = b.aabb();
@@ -1058,6 +1101,7 @@ class Game {
 		w.setBlock(x, y, z, 0);
 		this.effects.blockParticles(x, y, z, id);
 		Sfx.play(Sfx.digSound(def.mat), 1);
+		if (!creative && def.name.startsWith('deepslate')) Advancements.flag(this, 'deepslate');
 
 		if (!creative) {
 			const stack = this.player.heldStack();
@@ -1095,7 +1139,7 @@ class Game {
 		}
 		if (this.eatT >= 1.5) {
 			this.eatT = 0;
-			this.player.eat(this.player.selected);
+			if (this.player.eat(this.player.selected)) Advancements.flag(this, 'ate');
 			this._lastStatsChanged = true;
 		}
 	}
@@ -1334,7 +1378,10 @@ class Game {
 		this.input.right = !!this.keys.KeyD || !!this.keys.ArrowRight;
 		this.input.space = !!this.keys.Space;
 		this.input.sneak = !!this.keys.ShiftLeft || !!this.keys.ShiftRight;
-		this.input.sprint = !!this.keys.KeyR;
+		if (!this.input.fwd) this.sprintLatch = false;
+		this.input.sprint = !!this.keys.KeyR || !!this.sprintLatch;
+		this.input.jumpQueued = this._jumpQueued > 0;
+		if (this._jumpQueued > 0) this._jumpQueued -= dt;
 
 		// advance the day/night clock (the sun actually moves now)
 		const prevTime = w.time;
@@ -1342,6 +1389,11 @@ class Game {
 		if (w.time < prevTime) {
 			w.day = (w.day || 1) + 1;
 			UI.toast(`Day ${w.day}`);
+		}
+		// the first sunset is when a new player needs a pointer (once per sitting is enough)
+		if (prevTime < 0.46 && w.time >= 0.46 && !this._sunsetTold && p.gameMode === 'survival') {
+			this._sunsetTold = true;
+			UI.toast('The sun is setting. Monsters come out in the dark: place torches, or sleep in a bed to skip the night.');
 		}
 
 		// physics runs only when the chunks under the player exist -
@@ -1377,6 +1429,19 @@ class Game {
 		this.updateMining(dt);
 		this.updateEating(dt);
 		if (this.attackCd > 0) this.attackCd -= dt;
+		if (this.placeCd > 0) this.placeCd -= dt;
+		// holding the right button keeps placing blocks (as in Minecraft); using items,
+		// containers and mobs stays one click per press
+		if (this.mouse.rmb && !UI.open && !p.dead && this.placeCd <= 0 && this.bowCharge < 0 && this.eatT <= 0) {
+			const held = p.heldStack(), def = held ? item(held.id) : null;
+			if (def && def.place) {
+				const hit = this.rayBlock(false);
+				if (hit) { this.placeBlock(hit, held, def); this.placeCd = 0.24; }
+			}
+		}
+		// without the mouse captured the view cannot turn: say so, instead of letting
+		// clicks into the world go missing
+		UI.setClickHint(!navigator.webdriver && this.state === 'playing' && !UI.open && !p.dead && document.pointerLockElement !== this.canvas);
 
 		// fishing
 		if (this.fishing.active) {
@@ -1459,11 +1524,18 @@ class Game {
 			this._discTimer = 0.5;
 			let found = null;
 			if (this.playTime > 4) {
-				for (const v of w.gen.villagesNear(p.pos.x, p.pos.z, 34)) if (!v.found) { v.found = true; found = 'a village'; break; }
-				for (const st of Structures.discoverNear(w.gen, p.pos.x, p.pos.y, p.pos.z)) { st.found = true; found = found || STRUCTURE_INFO[st.type].title; }
+				for (const v of w.gen.villagesNear(p.pos.x, p.pos.z, 34)) if (!v.found) { v.found = true; found = 'a village'; Advancements.flag(this, 'found:village'); break; }
+				for (const st of Structures.discoverNear(w.gen, p.pos.x, p.pos.y, p.pos.z)) { st.found = true; Advancements.flag(this, 'found:' + st.type); found = found || STRUCTURE_INFO[st.type].title; }
 			}
 			if (found) { UI.toast('You discover ' + found + '.'); Sfx.play('levelup', 0.5); }
 		}
+		// goals that depend on what you hold, the death marker, the goal hint, cobwebs
+		Advancements.checkInventory(this);
+		Nav.tick(this);
+		UI.updateGoal(this);
+		if (p.body.inWeb) Advancements.flag(this, 'webbed');
+		this._compassT = (this._compassT || 0) - dt;
+		if (this._compassT <= 0) { this._compassT = 0.1; UI.updateCompass(this); }
 		this.updateEndPortal();
 
 		// day & clock HUD + minimap
@@ -1548,13 +1620,15 @@ class Game {
 	onPlayerDied() {
 		if (this._deathHandled) return;
 		this._deathHandled = true;
-		// scatter inventory
+		// scatter inventory and armour
 		const p = this.player;
+		let dropped = 0;
 		for (let i = 0; i < p.inv.slots.length; i++) {
 			const s = p.inv.get(i);
 			if (s) {
 				this.drops.spawn(p.pos.x, p.pos.y + 0.8, p.pos.z, s, { pickupDelay: 2 });
 				p.inv.set(i, null);
+				dropped++;
 			}
 		}
 		for (let i = 0; i < 4; i++) {
@@ -1562,8 +1636,17 @@ class Game {
 			if (s) {
 				this.drops.spawn(p.pos.x, p.pos.y + 0.8, p.pos.z, s, { pickupDelay: 2 });
 				p.armor.set(i, null);
+				dropped++;
 			}
 		}
+		// a marker on the compass and minimap leads back to the dropped inventory
+		const info = document.getElementById('deathInfo');
+		if (dropped > 0) {
+			const at = { x: Math.floor(p.pos.x) + 0.5, y: Math.floor(p.pos.y), z: Math.floor(p.pos.z) + 0.5 };
+			p.deathPoint = at;
+			if (info) info.textContent = `Your items were dropped at ${Math.floor(at.x)}, ${Math.floor(at.y)}, ${Math.floor(at.z)} - a ✖ on the compass and the minimap marks the spot.`;
+		} else if (info) info.textContent = 'Your pockets were empty - nothing was lost.';
+		Advancements.flag(this, 'died');
 		UI.show('death');
 		if (document.pointerLockElement) { this._suppressPause = true; document.exitPointerLock(); setTimeout(() => this._suppressPause = false, 100); }
 	}
@@ -1610,11 +1693,18 @@ class Game {
 	}
 
 	onScreenChanged(name) {
-		// release pointer lock while a screen is open
+		// release pointer lock while a screen is open...
 		if (name && document.pointerLockElement) {
 			this._suppressPause = true;
 			document.exitPointerLock();
 			setTimeout(() => this._suppressPause = false, 100);
+		} else if (!name) {
+			// ...and take it straight back when the screen closes (closing happens inside
+			// a key press or click, which is the gesture the browser insists on). Should
+			// the browser still refuse, the hint asks for a click.
+			this._suppressPause = true;
+			if (this.state === 'playing' && this.player && !this.player.dead) this.lockPointer();
+			setTimeout(() => this._suppressPause = false, 150);
 		}
 	}
 }
@@ -1625,7 +1715,7 @@ window.addEventListener('load', () => {
 	UI.show('title');
 	UI.refreshWorlds();
 	// expose internals for debugging / testing (execute_script can't see lexical globals)
-	Object.assign(window, { B, I, RECIPES, UI, World, WorldGen, Player, Inv, Mesher, Sfx, Game, MOB_DEFS, Mob, MobManager, DropManager, Effects, DayNight, Projectiles, SaveDB, blk, blkId, item, blockDrops, matchRecipe, getSmeltResult, serializeWorld, deserializeWorld, CHUNK, WORLD_H, SEA, SOLID, OPAQUE, RNG, hash3i, noise2, fbm2, VILLAGER_TRADES, VILLAGER_TITLES, TileIndex, atlasCanvas, tileUV, tileUVByName, Structures, STRUCTURE_INFO, LOOT, DEEPSLATE_TOP, LAVA_LEVEL, STRONGHOLD_REGION, SURFACE_REGION, MINESHAFT_REGION });
+	Object.assign(window, { B, I, RECIPES, UI, World, WorldGen, Player, Inv, Mesher, Sfx, Game, MOB_DEFS, Mob, MobManager, DropManager, Effects, DayNight, Projectiles, SaveDB, blk, blkId, item, blockDrops, matchRecipe, getSmeltResult, serializeWorld, deserializeWorld, CHUNK, WORLD_H, SEA, SOLID, OPAQUE, RNG, hash3i, noise2, fbm2, VILLAGER_TRADES, VILLAGER_TITLES, TileIndex, atlasCanvas, tileUV, tileUVByName, Structures, STRUCTURE_INFO, LOOT, DEEPSLATE_TOP, LAVA_LEVEL, STRONGHOLD_REGION, SURFACE_REGION, MINESHAFT_REGION, ckey, Advancements, ADVANCEMENTS, DIFFICULTY, difficultyOf, Nav, recipeNeeds, recipeFits, fillRecipeGrid, consumeIngredients, bearingOf, ckeyX, ckeyZ });
 });
 window.addEventListener('beforeunload', () => {
 	if (window.game && window.game.world) window.game.saveNow();

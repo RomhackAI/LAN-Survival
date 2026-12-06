@@ -24,6 +24,7 @@ class WorldGen {
 		this.sCave1 = s + 131; this.sCave2 = s + 167; this.sCave3 = s + 193;
 		this.sDeep = s + 211; this.sTuff = s + 233;
 		this._heightCache = new Map();
+		this._biomeCache = new Map();   // remeshing asks for every column's biome again
 		this._villages = new Map();
 	}
 
@@ -52,6 +53,16 @@ class WorldGen {
 	}
 
 	biomeAt(x, z) {
+		const key = x + ',' + z;
+		let b = this._biomeCache.get(key);
+		if (b !== undefined) return b;
+		b = this.computeBiome(x, z);
+		if (this._biomeCache.size > 80000) this._biomeCache.clear();
+		this._biomeCache.set(key, b);
+		return b;
+	}
+
+	computeBiome(x, z) {
 		const h = this.heightAt(x, z);
 		if (h < SEA - 1) return 'ocean';
 		if (h <= SEA + 1) return 'beach';
@@ -501,6 +512,7 @@ class WorldGen {
 	}
 
 	planVillage(rx, rz) {
+		if (!Number.isFinite(rx) || !Number.isFinite(rz)) return null;
 		const rng = new RNG(Math.floor(hash3i(rx, 901, rz, this.seed) * 0x7fffffff));
 		if (!rng.chance(0.7)) return null;
 		const size = VILLAGE_REGION, margin = 44;
@@ -633,9 +645,12 @@ class WorldGen {
 			set(dx, hl + 2, dz, 'door_top', { facing: side, open: false });
 
 			// a level gravel walkway leads from the door out over the terrace and
-			// four blocks beyond, so the house never opens onto a hill or a drop
+			// four blocks beyond, so the house never opens onto a hill or a drop.
+			// It starts at the doorstep itself (b = 0): on naturally flat ground the terrace
+			// leaves that cell alone, a block lower than the floor and the walkway - a dip
+			// right outside the door that once needed a jump to get out of.
 			const dir = DIRS4[side], perp = [dir[1], dir[0]];
-			for (let a = -1; a <= 1; a++) for (let b = 1; b <= 6; b++) {
+			for (let a = -1; a <= 1; a++) for (let b = 0; b <= 6; b++) {
 				const wx = doorOut[0] + perp[0] * a + dir[0] * b, wz = doorOut[1] + perp[1] * a + dir[1] * b;
 				if (Math.hypot(wx - cx, wz - cz) > VILLAGE_RADIUS) continue;
 				if (v.rects.some((o) => o !== r && inRect(wx, wz, o, 2))) continue;

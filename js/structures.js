@@ -336,6 +336,7 @@ const SITE = {
 const BUILDERS = { desert_pyramid: buildPyramid, desert_well: buildWell, igloo: buildIgloo, pillager_outpost: buildOutpost, ruined_portal: buildPortal };
 
 function planSurface(gen, rx, rz) {
+	if (!Number.isFinite(rx) || !Number.isFinite(rz)) return null;
 	const rng = siteRng(gen, rx, rz, 517);
 	if (!rng.chance(0.6)) return null;
 	for (let attempt = 0; attempt < 3; attempt++) {
@@ -365,6 +366,7 @@ function planSurface(gen, rx, rz) {
 
 /* ------------------------------------------------------------------ mineshaft */
 function planMineshaft(gen, rx, rz) {
+	if (!Number.isFinite(rx) || !Number.isFinite(rz)) return null;
 	const rng = siteRng(gen, rx, rz, 631);
 	if (!rng.chance(0.55)) return null;
 	const size = MINESHAFT_REGION;
@@ -513,6 +515,7 @@ function doorOut(pc, door) {
 }
 
 function planStronghold(gen, rx, rz) {
+	if (!Number.isFinite(rx) || !Number.isFinite(rz)) return null;
 	const rng = siteRng(gen, rx, rz, 733);
 	if (!rng.chance(0.9)) return null;
 	const size = STRONGHOLD_REGION;

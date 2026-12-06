@@ -2,7 +2,15 @@
    raycasting, physics bodies, ticking (furnaces, crops, water, falling blocks). */
 'use strict';
 
-const ckey = (cx, cz) => cx + ',' + cz;
+/** Chunk key: one number per chunk column. It is built on every block lookup, so it is
+    arithmetic instead of a string. (cz is offset to keep the two apart.) */
+const ckey = (cx, cz) => cx * 65536 + (cz + 32768);
+/** The two halves of a chunk key. Plain arithmetic, valid for every key the double can hold:
+    JavaScript's % keeps the sign of the dividend, so a negative key needs the wrap below.
+    (Getting this wrong once left every chunk west of x = 0 unmeshed and unloaded every two
+    seconds - the decode sent the neighbour lookups 65,000 chunks away.) */
+const ckeyX = (k) => Math.floor(k / 65536);
+const ckeyZ = (k) => ((k % 65536) + 65536) % 65536 - 32768;
 const bkey = (x, y, z) => x + ',' + y + ',' + z;
 const cIdx = (lx, y, lz) => (y * CHUNK + lz) * CHUNK + lx;
 
@@ -36,6 +44,8 @@ class VoxelBody {
 		this.inWeb = false;
 		this.onLadder = false;
 		this.stepAccum = 0;
+		this.stepUp = 0;              // how far the body was lifted by stepping this move (for the camera)
+		this.stepHeight = 0.6;        // obstacles up to this height are stepped onto, not walked into
 	}
 	aabb() {
 		return { x0: this.pos.x - this.hw, x1: this.pos.x + this.hw, y0: this.pos.y, y1: this.pos.y + this.h, z0: this.pos.z - this.hw, z1: this.pos.z + this.hw };
@@ -43,6 +53,7 @@ class VoxelBody {
 	/** Axis-sweep movement against voxel collision boxes. Returns collided axes. */
 	move(dt) {
 		const hit = { x: false, y: false, z: false };
+		this.stepUp = 0;
 		let dx = this.vel.x * dt, dy = this.vel.y * dt, dz = this.vel.z * dt;
 		// sub-step to avoid tunneling
 		const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)) / 0.4));
@@ -65,6 +76,26 @@ class VoxelBody {
 		for (const b of boxes) {
 			// b = [x0, y0, z0, x1, y1, z1]
 			if (bb.x1 <= b[0] || bb.x0 >= b[3] || bb.y1 <= b[1] || bb.y0 >= b[4] || bb.z1 <= b[2] || bb.z0 >= b[5]) continue;
+			// walking into something low (a slab, a stair, a bed): step up onto it instead
+			// of stopping - but only from the ground, water or a ladder, with room above
+			if (axis !== 'y' && this.stepHeight > 0 && (this.onGround || this.inWater || this.onLadder)) {
+				const rise = b[4] - this.pos.y;
+				if (rise > 0 && rise <= this.stepHeight) {
+					const y0 = b[4] + 0.001, top = y0 + this.h;
+					// nothing may overlap the body at the raised height (sharing a cell is fine)
+					let free = true;
+					for (const rb of this.world.getCollisionBoxes(bb.x0, y0, bb.z0, bb.x1, top, bb.z1)) {
+						if (bb.x1 > rb[0] && bb.x0 < rb[3] && top > rb[1] && y0 < rb[4] && bb.z1 > rb[2] && bb.z0 < rb[5]) { free = false; break; }
+					}
+					if (free) {
+						this.pos.y = y0;
+						this.stepUp += rise;
+						const nb = this.aabb();
+						bb.x0 = nb.x0; bb.x1 = nb.x1; bb.y0 = nb.y0; bb.y1 = nb.y1; bb.z0 = nb.z0; bb.z1 = nb.z1;
+						continue;
+					}
+				}
+			}
 			if (axis === 'y') {
 				if (d < 0) { this.pos.y = b[4]; if (this.vel.y < 0) this.vel.y = 0; this.onGround = true; }
 				else { this.pos.y = b[1] - this.h; if (this.vel.y > 0) this.vel.y = 0; }
@@ -125,12 +156,14 @@ class World {
 		this.group = new THREE.Group();
 		scene.add(this.group);
 		this.rng = new RNG(this.seed ^ 0x5eed);
-		this.time = 0.3;                 // day fraction [0..1)
+		this.time = 0.03;                // day fraction [0..1): new worlds begin at sunrise, with a whole day ahead
 		this.day = 1;                     // day counter (survived days)
 		this.weather = { type: 'clear', timer: 90 + Math.random() * 180, intensity: 0 };
+		this.difficulty = 'normal';   // peaceful | easy | normal | hard (saved with the world)
 		this.renderDist = 6;
 		this.meshBudget = 2;
 		this.genBudget = 2;
+		this.streamBudget = 6;     // milliseconds per frame for generating + meshing while playing
 		this._lightTick = 0;
 		this._randTick = 0;
 		this._waterTick = 0;
@@ -142,7 +175,7 @@ class World {
 
 	/* ---------------------------------------------------------- block access */
 	chunkAt(x, z) {
-		const key = (x >> 4) + ',' + (z >> 4);
+		const key = ckey(x >> 4, z >> 4);
 		if (key === this._lastKey) return this._lastChunk;
 		const c = this.chunks.get(key) || null;
 		this._lastKey = key; this._lastChunk = c;
@@ -270,8 +303,9 @@ class World {
 		this.markDirty(x, y, z, true);
 	}
 
-	/** Propagate light (BFS). queue: flat [x,y,z,level,...]. */
-	propagate(queue, channel) {
+	/** Propagate light (BFS). queue: flat [x,y,z,level,...]. `quiet` skips the per-cell
+	    dirty marking for bulk lighting (the caller queues the chunks once). */
+	propagate(queue, channel, quiet) {
 		const sky = channel === 'sky';
 		let head = 0;
 		while (head < queue.length) {
@@ -293,7 +327,7 @@ class World {
 				const cur = sky ? c.sky[ni] : c.light[ni];
 				if (nl > cur) {
 					if (sky) c.sky[ni] = nl; else c.light[ni] = nl;
-					this.markDirty(nx, ny, nz, true);
+					if (!quiet) this.markDirty(nx, ny, nz, true);
 					queue.push(nx, ny, nz, nl);
 				}
 			}
@@ -420,12 +454,12 @@ class World {
 			}
 			return out;
 		};
-		this.propagate(seeds, 'sky');
-		this.propagate(neighborSeeds(c.sky), 'sky');
+		this.propagate(seeds, 'sky', true);
+		this.propagate(neighborSeeds(c.sky), 'sky', true);
 		const bNeighbors = neighborSeeds(c.light);
-		this.propagate(bseeds, 'block');
-		this.propagate(bNeighbors, 'block');
-		c.lit = true;
+		this.propagate(bseeds, 'block', true);
+		this.propagate(bNeighbors, 'block', true);
+		c.lit = true;   // ensureChunk queues this chunk and its neighbours for meshing afterwards
 	}
 
 	/* ---------------------------------------------------------- generation glue */
@@ -501,7 +535,7 @@ class World {
 		const lx = x & 15, lz = z & 15;
 		const add = (cx2, cz2) => {
 			const k = ckey(cx2, cz2);
-			if (this.chunks.has(k) && !this.dirtySet.has(k)) {
+			if (!this.dirtySet.has(k) && this.chunks.has(k)) {
 				this.dirtySet.add(k);
 				this.dirtyQueue.push(k);
 			}
@@ -998,6 +1032,7 @@ class World {
 	}
 
 	tickSpawners(dt, player) {
+		if (difficultyOf(this).hostiles === 0) return;   // nothing comes out of a spawner on peaceful
 		for (const [key, ent] of this.entities) {
 			if (ent.type !== 'spawner') continue;
 			const [x, y, z] = key.split(',').map(Number);
@@ -1013,14 +1048,19 @@ class World {
 
 	/* ---------------------------------------------------------- streaming */
 	update(playerPos, loading) {
+		// a corrupted position must not send the generator to "chunk NaN": planning a
+		// village at NaN coordinates once hung the page in a loop (NaN !== NaN)
+		if (!Number.isFinite(playerPos.x) || !Number.isFinite(playerPos.z)) return;
 		const pcx = Math.floor(playerPos.x / CHUNK), pcz = Math.floor(playerPos.z / CHUNK);
 		const R = this.renderDist;
-		// generate in rings
+		const t0 = performance.now();
+		// generate in rings (the first part of the per-frame streaming budget)
 		let gen = loading ? 12 : this.genBudget;
 		for (let r = 0; r <= R + 1 && gen > 0; r++) {
 			for (let dx = -r; dx <= r && gen > 0; dx++) {
 				for (let dz = -r; dz <= r && gen > 0; dz++) {
 					if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+					if (!loading && performance.now() - t0 > this.streamBudget * 0.4) break;
 					const c = this.chunks.get(ckey(pcx + dx, pcz + dz));
 					if (!c || !c.generated) {
 						this.ensureChunk(pcx + dx, pcz + dz);
@@ -1035,12 +1075,15 @@ class World {
 		let mesh = loading ? 10 : this.meshBudget;
 		let scanned = 0;
 		while (this.dirtyQueue.length > 0 && mesh > 0 && scanned < 48) {
+			// a time budget instead of a fixed count: a chunk that is slow to mesh must
+			// not turn into a long frame (that is what stutter while walking was)
+			if (!loading && performance.now() - t0 > this.streamBudget) break;
 			const k = this.dirtyQueue.shift();
 			this.dirtySet.delete(k);
 			scanned++;
 			const c = this.chunks.get(k);
 			if (!c || !c.generated) continue;
-			const [cx, cz] = k.split(',').map(Number);
+			const cx = ckeyX(k), cz = ckeyZ(k);
 			const n1 = this.chunks.get(ckey(cx + 1, cz)), n2 = this.chunks.get(ckey(cx - 1, cz));
 			const n3 = this.chunks.get(ckey(cx, cz + 1)), n4 = this.chunks.get(ckey(cx, cz - 1));
 			if (!(n1 && n2 && n3 && n4 && n1.generated && n2.generated && n3.generated && n4.generated)) {
@@ -1061,7 +1104,7 @@ class World {
 			if (this._unloadTimer <= 0) {
 				this._unloadTimer = 2;
 				for (const [k, c] of this.chunks) {
-					const [cx, cz] = k.split(',').map(Number);
+					const cx = ckeyX(k), cz = ckeyZ(k);
 					if (Math.max(Math.abs(cx - pcx), Math.abs(cz - pcz)) > R + 2) {
 						Mesher.disposeChunk(c);
 						this.chunks.delete(k);

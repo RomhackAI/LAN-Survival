@@ -17,7 +17,7 @@ SCRIPTS = [
     "js/items.js", "js/worldgen.js", "js/structures.js", "js/world.js", "js/mesher.js",
     "js/crafting.js", "js/sfx.js", "js/player.js", "js/drops.js",
     "js/effects.js", "js/daynight.js", "js/projectiles.js", "js/mobs.js",
-    "js/save.js", "js/ui.js", "js/main.js",
+    "js/save.js", "js/ui.js", "js/gameplay.js", "js/main.js",
 ]
 
 

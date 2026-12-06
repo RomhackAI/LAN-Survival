@@ -893,6 +893,7 @@ class Mob {
 }
 
 /* ------------------------------------------------------------------ manager */
+const GRASS_ID = blkId('grass'), SNOW_GRASS_ID = blkId('snow_grass');   // animals spawn on either
 class MobManager {
 	constructor(world, scene, drops, effects) {
 		this.world = world;
@@ -954,6 +955,7 @@ class MobManager {
 	populateStructures(player, rnd) {
 		for (const st of this.world.gen.structuresNear(player.pos.x, player.pos.z, 72)) {
 			if (st.type === 'pillager_outpost' && st.guardians) {
+				if (difficultyOf(this.world).hostiles === 0) continue;   // peaceful: the guards are gone
 				if (!this.world.readyAround(st.cx, st.cz)) continue;
 				let n = 0;
 				for (const m of this.mobs) if (m.type === 'pillager' && m.home && m.dieT < 0 && Math.hypot(m.home.x - st.cx, m.home.z - st.cz) < 40) n++;
@@ -977,15 +979,32 @@ class MobManager {
 		}
 	}
 
+	/** How many hostile mobs are alive right now. */
+	hostileCount() {
+		let n = 0;
+		for (const m of this.mobs) if (!m.def.passive && m.dieT < 0 && !m.dead) n++;
+		return n;
+	}
+
+	/** Apply a change of difficulty at once: on Peaceful every monster disappears. */
+	applyDifficulty() {
+		if (difficultyOf(this.world).hostiles > 0) return;
+		for (const m of this.mobs) if (!m.def.passive && m.dieT < 0) m.dead = true;
+	}
+
 	trySpawns(player, dayNight) {
 		const night = dayNight.isNight();
 		let hostiles = 0, passives = 0;
 		for (const m of this.mobs) (m.def.passive ? passives++ : hostiles++);
 		const px = Math.floor(player.pos.x), pz = Math.floor(player.pos.z);
 		const rnd = this.world.rng;
-		// hostile spawns (dark spots, night or caves)
-		if (hostiles < 24) {
-			for (let attempt = 0; attempt < 6 && hostiles < 24; attempt++) {
+		// hostile spawns (dark spots, night or caves), capped by the difficulty;
+		// peaceful has no monsters at all - any that exist drift away
+		const D = difficultyOf(this.world);
+		if (D.hostiles === 0) {
+			this.applyDifficulty();
+		} else if (hostiles < D.hostiles) {
+			for (let attempt = 0; attempt < 6 && hostiles < D.hostiles; attempt++) {
 				const ang = rnd.next() * Math.PI * 2;
 				const dist = 22 + rnd.next() * 30;
 				const x = px + Math.round(Math.cos(ang) * dist);
@@ -1030,7 +1049,7 @@ class MobManager {
 				const y = this.surfaceAt(x, z);
 				if (y === null) continue;
 				const below = this.world.getBlock(x, y - 1, z);
-				if (below !== blkId('grass')) continue;
+				if (below !== GRASS_ID && below !== SNOW_GRASS_ID) continue;   // snowy ground counts too: the taiga has animals
 				const sky = this.world.getSky(x, y, z);
 				if (sky < 9) continue;
 				const roll = rnd.next();
@@ -1082,7 +1101,8 @@ class MobManager {
 			const z = Math.floor(player.pos.z + Math.sin(ang) * dist);
 			const y = this.surfaceAt(x, z);
 			if (y === null) continue;
-			if (this.world.getBlock(x, y - 1, z) !== blkId('grass')) continue;
+			const ground = this.world.getBlock(x, y - 1, z);
+			if (ground !== GRASS_ID && ground !== SNOW_GRASS_ID) continue;
 			const roll = rnd.next();
 			const type = roll < 0.3 ? 'pig' : roll < 0.55 ? 'cow' : roll < 0.8 ? 'sheep' : roll < 0.92 ? 'chicken' : 'rabbit';
 			this.spawn(type, x + 0.5, y, z + 0.5);
