@@ -111,6 +111,7 @@ class Game {
 			// screens first
 			if (UI.open) {
 				if (e.code === 'Escape' || ((e.code === 'KeyE' || e.code === 'KeyI') && UI.open !== 'sign') || (e.code === 'KeyL' && UI.open === 'adv')) { UI.close(); e.preventDefault(); }
+				else UI.screenKey(e);   // 1-9 swap with the hotbar, Q drops: the slot under the mouse
 				return;
 			}
 			if (this.player && this.player.dead) return;
@@ -287,6 +288,9 @@ class Game {
 		// TNT caught in an explosion goes off a moment later
 		this.world.onTntChain = (x, y, z) => this.projectiles.igniteTnt(x, y, z, this.world, 0.25 + Math.random() * 0.5);
 		this.projectiles.onHitMob = (mob, killed) => { Advancements.flag(this, 'arrowhit'); if (killed) Advancements.flag(this, 'killed'); };
+		// solid blocks must never appear inside a player or a mob: falling sand settles on top
+		// of them instead, lava does not turn to stone around them, a tree waits for them to move
+		this.world.blocksEntity = (x, y, z, id) => this.entityBlocks({ x, y, z }, B.list[id], null);
 		this.world.onLavaHarden = (x, y, z) => {
 			const p = this.player.pos;
 			if (Math.hypot(x - p.x, z - p.z) > 24) return;
@@ -892,8 +896,6 @@ class Game {
 		if (!t) return;
 		const def = B.map[heldDef.place];
 		if (!def) return;
-		// placement inside self / mobs?
-		if (def.solid && this.entityBlocks(t, def)) return;
 
 		const facing = this.facingFromYaw();
 		const meta = {};
@@ -951,6 +953,7 @@ class Game {
 			const footId = w.getBlock(footX, t.y, footZ);
 			if (footId !== 0 && !(B.list[footId] || {}).replaceable) return;
 			if (!isSolid(w.getBlock(t.x, t.y - 1, t.z)) || !isSolid(w.getBlock(footX, t.y - 1, footZ))) return;
+			if (this.entityBlocks(t, B.map.bed, { facing }) || this.entityBlocks({ x: footX, y: t.y, z: footZ }, B.map.bed_foot, { facing })) return;
 			w.setBlock(t.x, t.y, t.z, blkId('bed'), { meta: { facing } });
 			w.setBlock(footX, t.y, footZ, blkId('bed_foot'), { meta: { facing } });
 			this.consumeHeld();
@@ -969,6 +972,9 @@ class Game {
 			}
 		}
 
+		// never inside the player or a mob - checked against the box the block will really have
+		// (a slab placed in the upper half of a cell used to be tested against the lower half)
+		if (this.entityBlocks(t, def, meta)) return;
 		w.setBlock(t.x, t.y, t.z, def.id, { meta: Object.keys(meta).length ? meta : undefined });
 		this.consumeHeld();
 		this.swing();
@@ -989,14 +995,12 @@ class Game {
 		return 0;
 	}
 
-	entityBlocks(t, def) {
-		// (a list of boxes: the loop below used to run over the numbers of a single box
-		// instead, so nothing was ever blocked and blocks landed inside players and mobs)
-		const box = def.boxes ? [t.x + def.boxes[0][0], t.y + def.boxes[0][1], t.z + def.boxes[0][2], t.x + def.boxes[0][3], t.y + def.boxes[0][4], t.z + def.boxes[0][5]]
-			: def.shape === 'slab' ? [t.x, t.y, t.z, t.x + 1, t.y + 0.5, t.z + 1]
-			: def.shape === 'chest' ? [t.x + 0.07, t.y, t.z + 0.07, t.x + 0.93, t.y + 0.9, t.z + 0.93]
-			: [t.x, t.y, t.z, t.x + 1, t.y + 1, t.z + 1];
-		const boxes = [box];
+	/** Would a block of this kind, with this meta, in this cell stand inside the player or a mob?
+	    It asks the world for the block's real collision boxes, the same ones physics uses. */
+	entityBlocks(t, def, meta) {
+		if (!def || !def.solid) return false;
+		const boxes = [];
+		this.world.blockBoxes(def, meta || null, t.x, t.y, t.z, boxes);
 		const ents = [this.player.body, ...this.mobs.mobs.map((m) => m.body)];
 		for (const b of ents) {
 			const bb = b.aabb();

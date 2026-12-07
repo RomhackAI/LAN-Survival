@@ -54,6 +54,8 @@ class VoxelBody {
 	move(dt) {
 		const hit = { x: false, y: false, z: false };
 		this.stepUp = 0;
+		// a block may have appeared in the body since it last moved
+		if (this.stuck()) this.pushOut();
 		let dx = this.vel.x * dt, dy = this.vel.y * dt, dz = this.vel.z * dt;
 		// sub-step to avoid tunneling
 		const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)) / 0.4));
@@ -70,8 +72,9 @@ class VoxelBody {
 			if (!this._nanLogged) { this._nanLogged = true; console.error('VoxelBody NaN delta', axis, d, new Error('trace').stack); window.__errors && window.__errors.push('VoxelBody NaN delta ' + axis + ': ' + d); }
 			return;
 		}
+		const before = this.pos[axis];
 		this.pos[axis] += d;
-		const bb = this.aabb();
+		let bb = this.aabb();
 		const boxes = this.world.getCollisionBoxes(bb.x0, bb.y0, bb.z0, bb.x1, bb.y1, bb.z1);
 		for (const b of boxes) {
 			// b = [x0, y0, z0, x1, y1, z1]
@@ -96,6 +99,24 @@ class VoxelBody {
 					}
 				}
 			}
+			// the plain resolution puts the body back against the face it came from
+			let resolved;
+			if (axis === 'y') resolved = d < 0 ? b[4] : b[1] - this.h;
+			else resolved = (d < 0 ? b[axis === 'x' ? 3 : 5] : b[axis === 'x' ? 0 : 2]) + (d < 0 ? this.hw + 0.001 : -this.hw - 0.001);
+			if (Math.abs(resolved - before) > Math.abs(d) + 0.002) {
+				// The body was inside this block before it moved (a block appeared in it, a
+				// teleport landed in rock). The plain resolution would put it on the FAR side
+				// of the block, and the next move through the next one: that is how a body
+				// once walked out of a tunnel into a cave or rose through solid rock to the
+				// surface. The shortest way out into open space is the only safe answer.
+				const out = this.pushOut();
+				if (!out) this.pos[axis] = before;   // no way out: the move is refused, not taken through the block
+				else if (out.axis === 'y' && out.dir > 0 && d < 0) this.onGround = true;
+				this.vel[axis] = 0;
+				hit[axis] = true;
+				bb = this.aabb();
+				continue;
+			}
 			if (axis === 'y') {
 				if (d < 0) { this.pos.y = b[4]; if (this.vel.y < 0) this.vel.y = 0; this.onGround = true; }
 				else { this.pos.y = b[1] - this.h; if (this.vel.y > 0) this.vel.y = 0; }
@@ -111,6 +132,59 @@ class VoxelBody {
 			const nb = this.aabb();
 			bb.x0 = nb.x0; bb.x1 = nb.x1; bb.y0 = nb.y0; bb.y1 = nb.y1; bb.z0 = nb.z0; bb.z1 = nb.z1;
 		}
+	}
+	/** Does a body's box (as aabb() gives it) overlap a collision box? Sharing a face does not count. */
+	static overlap(bb, b) {
+		return bb.x1 > b[0] && bb.x0 < b[3] && bb.y1 > b[1] && bb.y0 < b[4] && bb.z1 > b[2] && bb.z0 < b[5];
+	}
+	/** Is the body inside solid blocks right now? */
+	stuck() {
+		const bb = this.aabb();
+		const boxes = this.world.getCollisionBoxes(bb.x0, bb.y0, bb.z0, bb.x1, bb.y1, bb.z1);
+		for (const b of boxes) if (VoxelBody.overlap(bb, b)) return true;
+		return false;
+	}
+	/** The body overlaps blocks it was not moved into (a block appeared in it, a teleport
+	    landed in rock). Move it out the shortest way that leads into open space - never
+	    through a block. Wedged in two blocks at once, it takes the smallest way out, then
+	    the next. Returns { axis, dir } of the last push when the body ended up free. */
+	pushOut() {
+		const start = { x: this.pos.x, y: this.pos.y, z: this.pos.z };
+		const around = (bb) => this.world.getCollisionBoxes(bb.x0 - 1, bb.y0 - 1, bb.z0 - 1, bb.x1 + 1, bb.y1 + 1, bb.z1 + 1);
+		let last = null;
+		for (let round = 0; round < 4; round++) {
+			const bb = this.aabb();
+			const hits = around(bb).filter((b) => VoxelBody.overlap(bb, b));
+			if (hits.length === 0) {                                   // free: never stuck, or just pushed out
+				if (last && this.vel[last.axis] * last.dir < 0) this.vel[last.axis] = 0;
+				return last;
+			}
+			// every way out of every block the body is in: how deep it sits, and which side is nearer
+			const cands = [];
+			const lo = [bb.x0, bb.y0, bb.z0], hi = [bb.x1, bb.y1, bb.z1];
+			for (const b of hits) for (let i = 0; i < 3; i++) {
+				const depth = Math.min(hi[i], b[i + 3]) - Math.max(lo[i], b[i]);
+				if (depth <= 0) continue;
+				const near = lo[i] + hi[i] >= b[i] + b[i + 3] ? 1 : -1;
+				cands.push({ axis: 'xyz'[i], depth, dir: near, far: 0 }, { axis: 'xyz'[i], depth, dir: -near, far: 1 });
+			}
+			if (cands.length === 0) break;
+			cands.sort((a, b) => a.depth - b.depth || a.far - b.far);
+			let moved = false;
+			for (const c of cands) {
+				const saved = this.pos[c.axis];
+				this.pos[c.axis] = saved + c.dir * (c.depth + 0.002);
+				const nb = this.aabb();
+				// the push must not run into a block the body was clear of (the far wall of a
+				// tunnel, for instance): that would trade one embed for a worse one
+				const worse = around(nb).some((b) => VoxelBody.overlap(nb, b) && !hits.includes(b));
+				if (!worse) { last = c; moved = true; break; }
+				this.pos[c.axis] = saved;
+			}
+			if (!moved) break;
+		}
+		if (this.stuck()) { this.pos = start; return null; }   // no way out: better to stay put
+		return last;
 	}
 	/** Sample environmental state at this body's position. */
 	sample() {
@@ -560,58 +634,73 @@ class World {
 				for (let y = by0; y <= by1; y++) {
 					const id = c.blocks[cIdx(x & 15, y, z & 15)];
 					if (id === 0 || !SOLID[id]) continue;
-					const def = B.list[id];
-					const meta = this.meta.get(bkey(x, y, z));
-					let bb = null;
-					if (def.shape === 'slab') {
-						const top = meta && meta.half === 'top';
-						bb = [x, y + (top ? 0.5 : 0), z, x + 1, y + (top ? 1 : 0.5), z + 1];
-					} else if (def.shape === 'stairs') {
-						// two collision boxes: base + the raised half (toward facing)
-						const f = (meta && meta.facing) || 0;
-						boxes.push([x, y, z, x + 1, y + 0.5, z + 1]);
-						if (f === 0) boxes.push([x, y + 0.5, z + 0.5, x + 1, y + 1, z + 1]);
-						else if (f === 1) boxes.push([x + 0.5, y + 0.5, z, x + 1, y + 1, z + 1]);
-						else if (f === 2) boxes.push([x, y + 0.5, z, x + 1, y + 1, z + 0.5]);
-						else boxes.push([x, y + 0.5, z, x + 0.5, y + 1, z + 1]);
-						bb = null;
-					} else if (def.shape === 'trapdoor') {
-						if (meta && meta.open) {
-							const f = (meta && meta.facing) || 0;
-							if (f === 0) bb = [x, y, z, x + 1, y + 1, z + 0.2];
-							else if (f === 1) bb = [x, y, z + 0.8, x + 1, y + 1, z + 1];
-							else if (f === 2) bb = [x, y, z, x + 0.2, y + 1, z + 1];
-							else bb = [x + 0.8, y, z, x + 1, y + 1, z + 1];
-						} else {
-							const top = meta && meta.top;
-							bb = [x, y + (top ? 0.8 : 0), z, x + 1, y + (top ? 1 : 0.2), z + 1];
-						}
-					} else if (def.shape === 'door') {
-						if (!(meta && meta.open)) {
-							const f = (meta && meta.facing) || 0;
-							if (f === 0) bb = [x, y, z, x + 1, y + 1, z + 0.2];
-							else if (f === 1) bb = [x, y, z + 0.8, x + 1, y + 1, z + 1];
-							else if (f === 2) bb = [x, y, z, x + 0.2, y + 1, z + 1];
-							else bb = [x + 0.8, y, z, x + 1, y + 1, z + 1];
-						}
-					} else if (def.shape === 'chest') {
-						bb = [x + 0.06, y, z + 0.06, x + 0.94, y + 0.88, z + 0.94];
-					} else if (def.shape === 'bed') {
-						bb = [x, y, z, x + 1, y + 0.5625, z + 1];
-					} else if (def.shape === 'campfire' || def.shape === 'none') {
-						bb = null;
-					} else if (def.shape === 'cactus') {
-						bb = [x + 0.06, y, z + 0.06, x + 0.94, y + 1, z + 0.94];
-					} else if (def.boxes) {
-						bb = [x + def.boxes[0][0], y + def.boxes[0][1], z + def.boxes[0][2], x + def.boxes[0][3], y + def.boxes[0][4], z + def.boxes[0][5]];
-					} else if (def.solid) {
-						bb = [x, y, z, x + 1, y + 1, z + 1];
-					}
-					if (bb) boxes.push(bb);
+					this.blockBoxes(B.list[id], this.meta.get(bkey(x, y, z)), x, y, z, boxes);
 				}
 			}
 		}
 		return boxes;
+	}
+
+	/** The collision boxes a solid block of this kind, with this meta, has in the cell (x, y, z).
+	    Physics and "may this be placed here?" both ask here, so they can never disagree. */
+	blockBoxes(def, meta, x, y, z, boxes) {
+		let bb = null;
+		if (def.shape === 'slab') {
+			const top = meta && meta.half === 'top';
+			bb = [x, y + (top ? 0.5 : 0), z, x + 1, y + (top ? 1 : 0.5), z + 1];
+		} else if (def.shape === 'stairs') {
+			// two collision boxes: base + the raised half (toward facing)
+			const f = (meta && meta.facing) || 0;
+			boxes.push([x, y, z, x + 1, y + 0.5, z + 1]);
+			if (f === 0) boxes.push([x, y + 0.5, z + 0.5, x + 1, y + 1, z + 1]);
+			else if (f === 1) boxes.push([x + 0.5, y + 0.5, z, x + 1, y + 1, z + 1]);
+			else if (f === 2) boxes.push([x, y + 0.5, z, x + 1, y + 1, z + 0.5]);
+			else boxes.push([x, y + 0.5, z, x + 0.5, y + 1, z + 1]);
+		} else if (def.shape === 'trapdoor') {
+			if (meta && meta.open) {
+				const f = (meta && meta.facing) || 0;
+				if (f === 0) bb = [x, y, z, x + 1, y + 1, z + 0.2];
+				else if (f === 1) bb = [x, y, z + 0.8, x + 1, y + 1, z + 1];
+				else if (f === 2) bb = [x, y, z, x + 0.2, y + 1, z + 1];
+				else bb = [x + 0.8, y, z, x + 1, y + 1, z + 1];
+			} else {
+				const top = meta && meta.top;
+				bb = [x, y + (top ? 0.8 : 0), z, x + 1, y + (top ? 1 : 0.2), z + 1];
+			}
+		} else if (def.shape === 'door') {
+			if (!(meta && meta.open)) {
+				const f = (meta && meta.facing) || 0;
+				if (f === 0) bb = [x, y, z, x + 1, y + 1, z + 0.2];
+				else if (f === 1) bb = [x, y, z + 0.8, x + 1, y + 1, z + 1];
+				else if (f === 2) bb = [x, y, z, x + 0.2, y + 1, z + 1];
+				else bb = [x + 0.8, y, z, x + 1, y + 1, z + 1];
+			}
+		} else if (def.shape === 'chest') {
+			bb = [x + 0.06, y, z + 0.06, x + 0.94, y + 0.88, z + 0.94];
+		} else if (def.shape === 'bed') {
+			bb = [x, y, z, x + 1, y + 0.5625, z + 1];
+		} else if (def.shape === 'campfire' || def.shape === 'none') {
+			bb = null;
+		} else if (def.shape === 'cactus') {
+			bb = [x + 0.06, y, z + 0.06, x + 0.94, y + 1, z + 0.94];
+		} else if (def.boxes) {
+			bb = [x + def.boxes[0][0], y + def.boxes[0][1], z + def.boxes[0][2], x + def.boxes[0][3], y + def.boxes[0][4], z + def.boxes[0][5]];
+		} else if (def.solid) {
+			bb = [x, y, z, x + 1, y + 1, z + 1];
+		}
+		if (bb) boxes.push(bb);
+		// fence posts and iron bars join up: two neighbouring posts on their own leave a gap at
+		// their junction that a player fits through sideways, so a fence line or a cage of bars
+		// never really held anybody. Each post adds an arm toward a post of its own kind.
+		if (def.shape === 'fence' || def.shape === 'bars') {
+			for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+				if (this.getBlock(x + dx, y, z + dz) !== def.id) continue;
+				if (dx === 1) boxes.push([x + 0.625, y, z + 0.375, x + 1, y + 1, z + 0.625]);
+				else if (dx === -1) boxes.push([x, y, z + 0.375, x + 0.375, y + 1, z + 0.625]);
+				else if (dz === 1) boxes.push([x + 0.375, y, z + 0.625, x + 0.625, y + 1, z + 1]);
+				else boxes.push([x + 0.375, y, z, x + 0.625, y + 1, z + 0.375]);
+			}
+		}
 	}
 	requireLoadedCollision() { return false; }   // unloaded chunks are non-solid
 
@@ -894,7 +983,7 @@ class World {
 						if (h < 3 && this.getBlock(x, y + 1, z) === 0) this.setBlock(x, y + 1, z, blkId('sugar_cane'));
 					} else if (name === 'cactus' && lightOk && this.rng.chance(0.2)) {
 						let h = 1; while (this.getBlock(x, y - h, z) === blkId('cactus')) h++;
-						if (h < 3 && this.getBlock(x, y + 1, z) === 0) this.setBlock(x, y + 1, z, blkId('cactus'));
+						if (h < 3 && this.getBlock(x, y + 1, z) === 0 && !(this.blocksEntity && this.blocksEntity(x, y + 1, z, blkId('cactus')))) this.setBlock(x, y + 1, z, blkId('cactus'));
 					}
 				}
 			}
@@ -902,13 +991,15 @@ class World {
 	}
 
 	growTree(x, y, z, pine) {
-		const setW = (px, py, pz, id) => {
-			if (py >= 0 && py < WORLD_H) this.setBlock(px, py, pz, id);
-		};
+		// the tree is planned first, so it can wait when a player or a mob stands where the trunk goes
+		const plan = [];
+		const setW = (px, py, pz, id) => { if (py >= 0 && py < WORLD_H) plan.push([px, py, pz, id]); };
 		const rng = new RNG((x * 341873128 + z * 132897987 + y) | 0);
-		this.setBlock(x, y, z, 0, { noNeighbor: true });
 		if (pine) this.gen.buildPine(setW, x, y, z, 6 + rng.int(4), rng);
 		else this.gen.buildOak(setW, x, y, z, 4 + rng.int(3), rng);
+		if (this.blocksEntity) for (const [px, py, pz, id] of plan) if (B.list[id].solid && this.blocksEntity(px, py, pz, id)) return;
+		this.setBlock(x, y, z, 0, { noNeighbor: true });
+		for (const [px, py, pz, id] of plan) this.setBlock(px, py, pz, id);
 	}
 
 	/** Water runs on a fast tick and spreads far; lava on a slow one and only a little. */
@@ -928,7 +1019,10 @@ class World {
 	/** Water on a lava source makes obsidian, on spreading lava plain cobblestone - the classic generator. */
 	hardenLava(x, y, z) {
 		if (this.getBlock(x, y, z) !== LAVA_ID) return;
-		this.setBlock(x, y, z, blkId(this.isSource(x, y, z) ? 'obsidian' : 'cobble'));
+		const stone = blkId(this.isSource(x, y, z) ? 'obsidian' : 'cobble');
+		// not around a player or a mob standing in the lava: it is tried again on the next slow tick
+		if (this.blocksEntity && this.blocksEntity(x, y, z, stone)) { this.lavaQueue.push([x, y, z, 0]); return; }
+		this.setBlock(x, y, z, stone);
 		if (this.onLavaHarden) this.onLavaHarden(x, y, z);
 	}
 
@@ -998,8 +1092,19 @@ class World {
 			const checkY = Math.floor(f.y - 0.02);
 			const below = this.getBlock(bx, checkY, bz);
 			if (isSolid(below)) {
-				const restY = checkY + 1;
-				this.setBlock(bx, restY, bz, f.id);
+				// never inside a player or a mob: it settles on top of them instead, or comes
+				// back down as its item when there is no room for that
+				let restY = checkY + 1, room = true;
+				while (this.blocksEntity && this.blocksEntity(bx, restY, bz, f.id)) {
+					if (++restY > checkY + 4 || restY >= WORLD_H || isSolid(this.getBlock(bx, restY, bz))) { room = false; break; }
+				}
+				if (room) {
+					// resting on a body there is air underneath: the block has to stay, so it must
+					// not run its own "gravity block over air falls" update again (its neighbours still do)
+					const onBody = restY !== checkY + 1;
+					this.setBlock(bx, restY, bz, f.id, onBody ? { noNeighbor: true } : undefined);
+					if (onBody) for (const d of DIRS) this.neighborUpdate(bx + d[0], restY + d[1], bz + d[2]);
+				} else if (this.onNaturalDrop) for (const d of blockDrops(f.id, this.rng, null)) this.onNaturalDrop(f.x, f.y + 0.5, f.z, d);
 				if (f.mesh) this.group.remove(f.mesh);
 				this.falling.splice(i, 1);
 			}

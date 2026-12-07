@@ -800,6 +800,7 @@ class Mob {
 	/** Enderman-style teleport near the player (attack range). */
 	teleportNear(player) {
 		const b = this.body;
+		const prev = { x: b.pos.x, y: b.pos.y, z: b.pos.z };   // a teleport that lands in a block is undone
 		this.teleportFx(b.pos.x, b.pos.y + 1, b.pos.z);
 		for (let attempt = 0; attempt < 8; attempt++) {
 			const a = Math.random() * Math.PI * 2;
@@ -813,6 +814,7 @@ class Mob {
 			if (y !== null) {
 				b.pos.x = x + 0.5; b.pos.y = y; b.pos.z = z + 0.5;
 				b.vel = { x: 0, y: 0, z: 0 };
+				if (b.stuck() && !b.pushOut()) { Object.assign(b.pos, prev); continue; }   // no room for this body here
 				this.teleportFx(x + 0.5, y + 1, z + 0.5);
 				Sfx.play('teleport', 0.7);
 				return true;
@@ -824,6 +826,7 @@ class Mob {
 	/** Teleport far away from the player (de-aggro). */
 	teleportAway(player) {
 		const b = this.body;
+		const prev = { x: b.pos.x, y: b.pos.y, z: b.pos.z };
 		this.teleportFx(b.pos.x, b.pos.y + 1, b.pos.z);
 		for (let attempt = 0; attempt < 10; attempt++) {
 			const a = Math.random() * Math.PI * 2;
@@ -834,6 +837,7 @@ class Mob {
 				if (isSolid(this.world.getBlock(x, y, z)) && this.world.getBlock(x, y + 1, z) === 0 && this.world.getBlock(x, y + 2, z) === 0) {
 					b.pos.x = x + 0.5; b.pos.y = y + 1; b.pos.z = z + 0.5;
 					b.vel = { x: 0, y: 0, z: 0 };
+					if (b.stuck() && !b.pushOut()) { Object.assign(b.pos, prev); continue; }   // no room for this body here
 					this.teleportFx(x + 0.5, y + 2, z + 0.5);
 					Sfx.play('teleport', 0.5);
 					return true;
@@ -910,6 +914,9 @@ class MobManager {
 		const m = new Mob(type, this.world, x, y, z, opts);
 		m.onDrop = (px, py, pz, stack) => this.drops.spawn(px, py, pz, stack);
 		m.onFx = (px, py, pz, rgb) => this.effects.burst(px, py, pz, rgb, 14, 2, 2, { g: -1, life: 0.7 });
+		// a mob that starts inside solid blocks is nudged out; with no way out it is dropped
+		// rather than left invisible in the rock (bodies no longer slip through walls)
+		if (m.body.stuck() && !m.body.pushOut()) m.dead = true;
 		this.mobs.push(m);
 		this.group.add(m.group);
 		return m;

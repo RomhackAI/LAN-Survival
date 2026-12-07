@@ -673,6 +673,302 @@ def main():
         check("the chunk under a player at negative x is neither dropped nor rebuilt", ran(res) and res["marker"] and res["chunk"] and res2["sameChunk"] and res2["marker"], res2)
         check("and the terrain around them stays meshed", ran(res2) and res2["meshed"] >= 20 and res2["generated"] == 25 and res2["ready"], res2)
 
+        # ================================================================== container screens
+        # Inventory, crafting, chest and furnace: labelled trays, the Minecraft conveniences,
+        # sorting and bulk transfer - all through the real slots and the real key handler.
+        res = js(r"""
+            const g = game, p = g.player, w = g.world, out = {};
+            const key = (code, extra) => document.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ code, bubbles: true, cancelable: true }, extra || {})));
+            const down = (el, o) => el.dispatchEvent(new MouseEvent('mousedown', Object.assign({ bubbles: true, cancelable: true, button: 0 }, o || {})));
+            const hover = (el) => el.dispatchEvent(new MouseEvent('mouseenter'));
+            const ids = (a) => a.filter(Boolean).map((s) => s.id + 'x' + s.count);
+            const fits = (id) => { const q = document.getElementById(id).querySelector('.panel'); return q.getBoundingClientRect().height <= innerHeight && q.scrollHeight <= q.clientHeight + 2; };
+            UI._bookOpen = false;
+            // ---- 1-9 swaps the hovered slot with that hotbar slot
+            p.inv.clear(); p.inv.set(9, { id: 'cobble', count: 30, dur: 0 }); p.inv.set(3, { id: 'bread', count: 5, dur: 0 });
+            UI.buildInventoryScreen(p, false); UI.show('inv');
+            const root = document.getElementById('invScreen');
+            const mainSlot = (i) => root.querySelectorAll('.invGrid .slot')[i - 9];
+            const armorSlot = (i) => root.querySelectorAll('.armorBox .slot')[i];
+            hover(mainSlot(9)); key('Digit4');
+            out.swap = { main: ids([p.inv.get(9)]), hot: ids([p.inv.get(3)]) };
+            hover(armorSlot(1)); key('Digit4');                                    // bread is no chestplate
+            out.armorRefuse = ids([p.armor.get(1), p.inv.get(3)]);
+            p.inv.set(3, { id: 'iron_chestplate', count: 1, dur: 240 }); UI.refreshOpen();
+            hover(armorSlot(1)); key('Digit4');
+            out.armorTake = { worn: ids([p.armor.get(1)]), hot: ids([p.inv.get(3)]) };
+            // ---- the second click of a double-click gathers every stack of that kind
+            p.inv.clear();
+            p.inv.set(9, { id: 'coal', count: 20, dur: 0 }); p.inv.set(12, { id: 'coal', count: 30, dur: 0 }); p.inv.set(20, { id: 'coal', count: 40, dur: 0 }); p.inv.set(21, { id: 'iron_ore', count: 9, dur: 0 });
+            UI.refreshOpen();
+            down(mainSlot(9), { detail: 1 });
+            out.pickup = { cursor: ids([UI.cursor]), slot: ids([p.inv.get(9)]) };
+            down(mainSlot(9), { detail: 2 });
+            out.gather = { cursor: ids([UI.cursor]), left: p.inv.slots.filter(Boolean).map((s) => s.id + 'x' + s.count) };
+            UI.cursor = null; UI.renderCursor();
+            // ---- Q drops one from the hovered slot, Ctrl+Q the whole stack
+            p.inv.clear(); p.inv.set(9, { id: 'diamond', count: 7, dur: 0 }); UI.refreshOpen();
+            const drops0 = g.drops.drops.length;
+            hover(mainSlot(9)); key('KeyQ');
+            const afterQ = p.inv.get(9) && p.inv.get(9).count;
+            hover(mainSlot(9)); key('KeyQ', { ctrlKey: true });
+            out.drop = { afterQ, afterCtrlQ: p.inv.get(9), newDrops: g.drops.drops.length - drops0 };
+            // ---- Sort: equal stacks merged, then blocks, food, tools and combat, materials, by name
+            p.inv.clear();
+            p.inv.set(9, { id: 'coal', count: 20, dur: 0 }); p.inv.set(10, { id: 'cobble', count: 30, dur: 0 }); p.inv.set(11, { id: 'coal', count: 40, dur: 0 }); p.inv.set(12, { id: 'cobble', count: 50, dur: 0 });
+            p.inv.set(13, { id: 'bread', count: 3, dur: 0 }); p.inv.set(14, { id: 'wood_pickaxe', count: 1, dur: 59 }); p.inv.set(15, { id: 'iron_sword', count: 1, dur: 250 }); p.inv.set(0, { id: 'dirt', count: 9, dur: 0 });
+            UI.refreshOpen();
+            [...root.querySelectorAll('.tbtn')].find((b) => b.textContent === 'Sort').click();
+            const sorted = p.inv.slots.slice(9, 36).filter(Boolean);
+            out.sort = { merged: sorted.filter((s) => s.id === 'cobble').map((s) => s.count).join('+') === '64+16' && sorted.filter((s) => s.id === 'coal').length === 1,
+                order: sorted.map((s) => s.id).join(' '), hotbarUntouched: ids([p.inv.get(0)]) };
+            // ---- Return takes the crafting grid back into the inventory
+            UI.craft.grid = [{ id: 'planks', count: 2, dur: 0 }, null, null, null]; UI.updateCraftResult(p);
+            [...root.querySelectorAll('.tbtn')].find((b) => b.textContent === 'Return').click();
+            out.returned = { grid: UI.craft.grid.filter(Boolean).length, planks: p.inv.count('planks') };
+            // ---- tooltips: what a thing smelts into, what an empty armour slot is, never off the window
+            const tip = UI.els.tooltip;
+            p.inv.set(9, { id: 'iron_ore', count: 9, dur: 0 }); UI.refreshOpen();
+            UI._tipX = innerWidth - 10; UI._tipY = innerHeight - 10;
+            hover(mainSlot(9)); const tr = tip.getBoundingClientRect();
+            out.tipOre = { smelts: /Smelts into Iron Ingot/.test(tip.textContent), inside: tr.right <= innerWidth && tr.bottom <= innerHeight && tr.left >= 0 && tr.top >= 0 };
+            hover(armorSlot(2)); out.tipEmptyArmor = tip.textContent;
+            out.ghosts = [...root.querySelectorAll('.armorBox .slot')].every((s) => s.querySelector('.ghost'));
+            out.marked = [...root.querySelectorAll('.slot.selected')].length;
+            out.trays = [...root.querySelectorAll('.trayCaption')].map((c) => c.textContent.replace(/Return|Sort|Recipes/g, '').trim()).join('|');
+            out.fitsInventory = fits('invScreen');
+            UI.close();
+            // the crafting table, with the recipe book open beside it
+            UI._bookOpen = true; UI.buildInventoryScreen(p, true); UI.show('table');
+            out.fitsTable = fits('tableScreen');
+            out.tableTrays = [...document.querySelectorAll('#tableScreen .trayCaption')].map((c) => c.textContent.replace(/Return/g, '').trim()).join('|');
+            UI._bookOpen = false; UI.close();
+            // ---- the chest: shift-click both ways, 1-9, Take all, Store all, Sort, and how full it is
+            const bx = Math.floor(p.pos.x) + 3, by = Math.floor(p.pos.y), bz = Math.floor(p.pos.z) - 2;
+            w.setBlock(bx, by, bz, blkId('chest')); w.setBlock(bx + 1, by, bz, blkId('chest'));
+            const ck = bx + ',' + by + ',' + bz;
+            const e = w.entities.get(ck), other = w.entities.get(e.pair);
+            for (const part of [e, other]) part.items.fill(null);
+            e.items[0] = { id: 'cobble', count: 64, dur: 0 }; e.items[1] = { id: 'cobble', count: 13, dur: 0 }; e.items[3] = { id: 'coal', count: 44, dur: 0 }; e.items[5] = { id: 'iron_ingot', count: 22, dur: 0 };
+            p.inv.clear(); p.inv.set(9, { id: 'bread', count: 7, dur: 0 }); p.inv.set(10, { id: 'gold_ingot', count: 5, dur: 0 }); p.inv.set(12, { id: 'diamond', count: 12, dur: 0 }); p.inv.set(0, { id: 'torch', count: 30, dur: 0 });
+            UI.buildChestScreen(p, ck); UI.show('chest');
+            const croot = document.getElementById('chestScreen');
+            const btn = (t) => [...croot.querySelectorAll('.tbtn')].find((b) => b.textContent === t);
+            const count = () => croot.querySelector('.invCount').textContent;
+            const chestAll = () => ids(e.items).concat(ids(other.items));
+            out.chestStart = { count: count(), buttons: [...croot.querySelectorAll('.tbtn')].map((b) => b.textContent).join('|'), fits: fits('chestScreen') };
+            down(croot.querySelector('.hotrow .slot'), { shiftKey: true });
+            out.shiftIn = { hot0: p.inv.get(0), chestHasTorch: chestAll().includes('torchx30'), count: count() };
+            down(croot.querySelectorAll('.chestGrid .slot')[5], { shiftKey: true });
+            out.shiftOut = { invHasIron: ids(p.inv.slots).includes('iron_ingotx22'), chestHasIron: chestAll().includes('iron_ingotx22') };
+            p.inv.set(2, { id: 'apple', count: 3, dur: 0 }); UI.refreshOpen();
+            hover(croot.querySelectorAll('.chestGrid .slot')[3]); key('Digit3');
+            out.chestSwap = { chest3: ids([e.items[3]]), hot2: ids([p.inv.get(2)]) };
+            btn('Store all').click();
+            out.storeAll = { invLeft: ids(p.inv.slots), chest: chestAll(), count: count() };
+            btn('Sort').click();
+            out.chestSorted = chestAll();
+            btn('Take all').click();
+            out.takeAll = { chestLeft: chestAll().length, inv: ids(p.inv.slots), count: count() };
+            for (const part of [e, other]) part.items.fill(null);
+            for (let i = 0; i < 27; i++) e.items[i] = { id: 'stone', count: 64, dur: 0 };
+            other.items[0] = { id: 'stone', count: 64, dur: 0 }; other.items[1] = { id: 'stone', count: 60, dur: 0 };
+            p.inv.clear(); for (let i = 9; i < 20; i++) p.inv.set(i, { id: 'stone', count: 64, dur: 0 });
+            UI.refreshOpen(); btn('Store all').click();
+            out.chestFull = { stayed: ids(p.inv.slots), merged: other.items[1] && other.items[1].count, count: count() };
+            UI.close();
+            // ---- the furnace shows its flame and progress while it is open
+            const fx = Math.floor(p.pos.x) - 3;
+            w.setBlock(fx, by, bz, blkId('furnace'));
+            const fk = fx + ',' + by + ',' + bz; const f = w.entities.get(fk);
+            f.input = { id: 'iron_ore', count: 7, dur: 0 }; f.fuel = { id: 'coal', count: 12, dur: 0 }; f.cook = 6; f.burn = 5; f.burnMax = 8;
+            UI.buildFurnaceScreen(p, fk); UI.show('furnace'); UI.updateFurnace();
+            out.furnace = { flame: document.querySelector('#furnaceScreen .flameFill').style.height, progress: document.querySelector('#furnaceScreen .progressFill').style.width,
+                slots: document.querySelectorAll('#furnaceScreen .slot').length, fits: fits('furnaceScreen') };
+            UI.close();
+            w.setBlock(bx, by, bz, 0); w.setBlock(bx + 1, by, bz, 0); w.setBlock(fx, by, bz, 0);
+            return out;
+        """)
+        print("containers:", res if not isinstance(res, dict) else { k: v for k, v in res.items() if k not in ('sort', 'chestSorted', 'takeAll', 'storeAll') })
+        if ran(res):
+            check("screens: 1-9 swaps the hovered slot with that hotbar slot", res["swap"] == {"main": ["breadx5"], "hot": ["cobblex30"]})
+            check("screens: an armour slot takes its own piece and refuses anything else", res["armorRefuse"] == ["cobblex30"] and res["armorTake"] == {"worn": ["iron_chestplatex1"], "hot": []})
+            check("screens: a double-click gathers every stack of that item onto the cursor", res["pickup"]["cursor"] == ["coalx20"] and res["gather"]["cursor"] == ["coalx64"] and res["gather"]["left"] == ["coalx26", "iron_orex9"],
+                  f"{res['gather']['cursor']} gathered, {res['gather']['left']} left")
+            check("screens: Q drops one from the hovered slot and Ctrl+Q the stack", res["drop"] == {"afterQ": 6, "afterCtrlQ": None, "newDrops": 2})
+            check("screens: Sort merges stacks and orders them by kind, leaving the hotbar alone", res["sort"]["merged"] and res["sort"]["hotbarUntouched"] == ["dirtx9"] and res["sort"]["order"].startswith("cobble cobble bread"),
+                  res["sort"]["order"])
+            check("screens: Return empties the crafting grid back into the inventory", res["returned"] == {"grid": 0, "planks": 2})
+            check("screens: tooltips say what things smelt into and stay on the window", res["tipOre"]["smelts"] and res["tipOre"]["inside"])
+            check("screens: an empty armour slot names itself and shows its outline", res["tipEmptyArmor"] == "Leggings" and res["ghosts"])
+            check("screens: the selected hotbar slot is marked in the inventory", res["marked"] == 1)
+            check("screens: trays are labelled Armor, Crafting and Inventory", res["trays"] == "Armor|Crafting|Inventory" and res["tableTrays"] == "Crafting|Inventory", res["trays"])
+            check("screens: inventory, crafting table, chest and furnace fit without scrolling", res["fitsInventory"] and res["fitsTable"] and res["chestStart"]["fits"] and res["furnace"]["fits"])
+            check("screens: the chest has Take all, Store all and Sort, and says how full it is", res["chestStart"]["buttons"] == "Take all|Store all|Sort" and res["chestStart"]["count"] == "4 / 54 used")
+            check("screens: shift-click moves between chest and inventory, and the count follows", res["shiftIn"]["hot0"] is None and res["shiftIn"]["chestHasTorch"] and res["shiftIn"]["count"] == "5 / 54 used"
+                  and res["shiftOut"]["invHasIron"] and not res["shiftOut"]["chestHasIron"])
+            check("screens: 1-9 swaps a chest slot too", res["chestSwap"] == {"chest3": ["applex3"], "hot2": ["coalx44"]})
+            check("screens: Store all moves the inventory (not the hotbar) into the chest", res["storeAll"]["invLeft"] == ["iron_ingotx22", "coalx44"] and res["storeAll"]["count"] == "7 / 54 used",
+                  f"{res['storeAll']['count']}, left in hand: {res['storeAll']['invLeft']}")
+            check("screens: Sort tidies the chest", res["chestSorted"] == ["cobblex64", "cobblex13", "torchx30", "applex3", "breadx7", "diamondx12", "gold_ingotx5"], res["chestSorted"])
+            check("screens: Take all empties the chest into the inventory", res["takeAll"]["chestLeft"] == 0 and res["takeAll"]["count"] == "0 / 54 used" and len(res["takeAll"]["inv"]) == 9)
+            check("screens: a full chest keeps what did not fit in the inventory", res["chestFull"] == {"stayed": [], "merged": 64, "count": "40 / 54 used"})
+            check("screens: the furnace's flame and progress move while it is open", res["furnace"]["flame"] == "17.5px" and res["furnace"]["progress"] == "36px" and res["furnace"]["slots"] == 39)
+        else:
+            check("container screens: the probe ran", False, res)
+
+        # ================================================================== bodies never phase
+        # The resolver once answered any overlap - including one it did not create - by putting
+        # the body on the far side of the block. A block appearing in a player was all it took to
+        # walk out of a tunnel or rise through the rock. Blocks no longer appear in bodies, and a
+        # body that ends up in one anyway is pushed out the shortest way into open space.
+        res = d.execute_async_script(r"""
+            const done = arguments[arguments.length - 1];
+            (async () => {
+              try {
+                const g = game, w = g.world, p = g.player, b = p.body, out = {};
+                const stone = blkId('stone'), sand = blkId('sand');
+                const x0 = Math.floor(p.pos.x) + 40, z0 = Math.floor(p.pos.z) + 30;   // inside the streamed chunks
+                for (let cx = -1; cx <= 1; cx++) for (let cz = -1; cz <= 1; cz++) w.ensureChunk((x0 >> 4) + cx, (z0 >> 4) + cz);
+                if (!w.readyAround(x0 + 0.5, z0 + 0.5)) return done({ error: 'arena chunks not ready' });
+                UI.close(); g.state = 'playing';
+                // an arena of solid rock, 13 by 13, from y = 40 to the top of the world
+                const set = (x, y, z, id, meta) => w.setBlock(x0 + x, y, z0 + z, id, { save: false, meta });
+                const arena = () => { for (let x = -6; x <= 6; x++) for (let y = 40; y < WORLD_H; y++) for (let z = -6; z <= 6; z++) set(x, y, z, stone); };
+                const carveShaft = () => { for (let y = 41; y < WORLD_H; y++) set(0, y, 0, 0); w.falling.length = 0; };
+                const reset = (px, py, pz) => {
+                    UI.close(); g.state = 'playing'; p.dead = false; g._deathHandled = false; p.hp = 20; p.hunger = 20; p.saturation = 5; p.fallStart = null; p.fireT = 0; p.gameMode = 'survival';
+                    for (const k of Object.keys(g.keys)) g.keys[k] = false; g.mouse.rmb = false; g.mouse.lmb = false;
+                    b.pos = { x: x0 + px, y: py, z: z0 + pz }; b.vel = { x: 0, y: 0, z: 0 }; p.yaw = 0; p.pitch = 0;
+                };
+                let seed = 4242; const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+                const steps = (n, each) => { for (let i = 0; i < n; i++) { each && each(i); g._loop(1 / 60); } };
+                const rel = () => [+(b.pos.x - x0).toFixed(2), +(b.pos.y - 57).toFixed(2), +(b.pos.z - z0).toFixed(2)];
+                // a driver that changes its mind every few frames, like a player mashing keys
+                const driver = () => {
+                    let hold = 0, k = {};
+                    return () => {
+                        if (hold-- <= 0) { hold = 4 + Math.floor(rnd() * 30); k = {}; for (const c of ['KeyW', 'KeyA', 'KeyS', 'KeyD']) k[c] = rnd() < 0.45; k.Space = rnd() < 0.3; k.ShiftLeft = rnd() < 0.25; k.KeyR = rnd() < 0.2; p.yaw = rnd() * Math.PI * 2; p.pitch = (rnd() - 0.5) * 0.6; }
+                        for (const c of Object.keys(g.keys)) g.keys[c] = !!k[c];
+                    };
+                };
+                // run `each` for n frames: count frames inside solid blocks, frames outside `inside`, and single-frame leaps
+                const run = (n, inside, each) => {
+                    let stuck = 0, outside = 0, leaps = 0, first = null, last = [b.pos.x, b.pos.y, b.pos.z];
+                    for (let i = 0; i < n; i++) {
+                        each(i); g._loop(1 / 60);
+                        const s = b.stuck(), o = inside && !inside();
+                        if (s) stuck++;
+                        if (o) { outside++; if (!first) first = { i, pos: rel() }; }
+                        if (Math.hypot(b.pos.x - last[0], b.pos.y - last[1], b.pos.z - last[2]) > 1.3) leaps++;
+                        last = [b.pos.x, b.pos.y, b.pos.z];
+                    }
+                    for (const c of Object.keys(g.keys)) g.keys[c] = false;
+                    g.mouse.rmb = false;
+                    return { frames: n, stuck, outside, leaps, first, end: rel(), hp: p.hp };
+                };
+                // ---- a 1-wide, 2-tall tunnel with a slab, a stair and a one-block step
+                arena();
+                for (let x = -6; x <= 6; x++) for (let y = (x <= -3 ? 58 : 57); y <= (x <= -3 ? 59 : 58); y++) set(x, y, 0, 0);
+                set(2, 57, 0, blkId('slab_stone')); set(4, 57, 0, blkId('stairs_stone'), { facing: 1 }); set(-3, 58, 0, 0); set(-3, 59, 0, 0); set(-3, 60, 0, 0);
+                const inTunnel = () => { const x = b.pos.x - x0, y = b.pos.y - 57, z = b.pos.z - z0; return x > -5.81 && x < 5.81 && z > 0.298 && z < 0.702 && y > -0.01 && y < 2.201; };
+                reset(0.5, 57.01, 0.5);
+                out.tunnel = run(3000, inTunnel, driver());
+                reset(0.5, 57.01, 0.5);
+                let mode = 0;
+                out.tunnelSneakBack = run(2000, inTunnel, (i) => {
+                    if (i % 50 === 0) mode = (mode + 1) % 4;
+                    for (const c of Object.keys(g.keys)) g.keys[c] = false;
+                    p.yaw = mode === 0 ? Math.PI / 2 : mode === 1 ? -Math.PI / 2 : mode === 2 ? 0.3 : Math.PI + 0.2; p.pitch = 0;
+                    g.keys.KeyS = mode < 2; g.keys.KeyW = mode >= 2; g.keys.ShiftLeft = true; g.keys.KeyA = i % 80 < 40; g.keys.Space = i % 70 < 3;
+                });
+                // ---- a sealed 1x1 shaft with a floor: towering, sand, blocks forced into the legs
+                arena(); carveShaft();
+                const inShaft = () => Math.abs(b.pos.x - x0 - 0.5) <= 0.21 && Math.abs(b.pos.z - z0 - 0.5) <= 0.21 && b.pos.y >= 40.9 && b.pos.y < WORLD_H - 2;
+                reset(0.5, 41.01, 0.5); p.inv.clear(); p.inv.add('cobble', 500); p.selected = 0; p.pitch = -Math.PI / 2;
+                out.tower = run(1000, inShaft, (i) => { if (i % 90 === 0) { for (const c of ['KeyW', 'KeyA', 'KeyS', 'KeyD']) g.keys[c] = rnd() < 0.5; p.yaw = rnd() * 6.28; p.pitch = -Math.PI / 2 + (rnd() - 0.5) * 0.5; } g.keys.Space = rnd() < 0.9; g.mouse.rmb = rnd() < 0.9; });
+                out.towerRose = +(b.pos.y - 41).toFixed(1);
+                arena(); carveShaft(); reset(0.5, 41.01, 0.5);
+                const inColumn = () => Math.abs(b.pos.x - x0 - 0.5) <= 0.21 && Math.abs(b.pos.z - z0 - 0.5) <= 0.21 && b.pos.y >= 40.9;
+                out.sand = run(1500, inColumn, (i) => { if (i % 20 === 0) set(0, WORLD_H - 1, 0, sand); if (i % 40 === 0) for (const c of ['KeyW', 'KeyA', 'KeyS', 'KeyD']) g.keys[c] = rnd() < 0.5; g.keys.Space = rnd() < 0.7; });
+                arena(); carveShaft(); reset(0.5, 41.01, 0.5);
+                out.forced = run(700, inColumn, (i) => { g.keys.Space = true; g.keys['Key' + 'WASD'[i % 4]] = true; if (i % 15 === 0) set(0, Math.floor(b.pos.y), 0, stone); });
+                out.forcedRose = +(b.pos.y - 41).toFixed(1);
+                // ---- a body put into a wall comes back out the same side; deep in rock it stays put
+                arena(); for (let x = -2; x <= 2; x++) for (let y = 57; y <= 60; y++) for (let z = -2; z <= 2; z++) set(x, y, z, 0);
+                reset(-1.75, 57.01, 0.5);
+                const stuck0 = b.stuck();
+                const out0 = b.pushOut();
+                out.wall = { stuckAtStart: stuck0, pushed: out0, x: +(b.pos.x - x0).toFixed(3), free: !b.stuck() };
+                reset(4.5, 62.5, 4.5);
+                steps(180, () => { g.keys.Space = true; g.keys.KeyW = true; });
+                out.deepRock = { moved: Math.hypot(b.pos.x - x0 - 4.5, b.pos.y - 62.5, b.pos.z - z0 - 4.5) < 1e-6, hp: p.hp };
+                // ---- blocks no longer appear in a body: sand, lava, trees, a top slab
+                arena(); carveShaft(); reset(0.5, 41.01, 0.5); steps(3);
+                set(0, 50, 0, sand); steps(80);
+                out.sandSettles = { onHead: B.list[w.getBlock(x0, 43, z0)].name, free: !b.stuck(), samePlace: Math.abs(b.pos.y - 41) < 0.01 };
+                arena(); carveShaft(); reset(0.5, 41.0, 0.5);
+                set(0, 41, 0, blkId('lava')); set(1, 41, 0, blkId('water'));
+                g.setPaused(true);
+                w.hardenLava(x0, 41, z0); const inLava = B.list[w.getBlock(x0, 41, z0)].name;
+                b.pos.x = x0 - 2.5; w.hardenLava(x0, 41, z0);
+                out.lava = { whileIn: inLava, afterLeaving: B.list[w.getBlock(x0, 41, z0)].name };
+                g.setPaused(false);
+                arena(); for (let x = -3; x <= 3; x++) for (let y = 57; y <= 68; y++) for (let z = -3; z <= 3; z++) set(x, y, z, 0);
+                reset(0.5, 57.01, 0.5); set(0, 56, 0, blkId('grass')); set(0, 57, 0, blkId('sapling_oak'));
+                w.growTree(x0, 57, z0, false); const sapling = B.list[w.getBlock(x0, 57, z0)].name;
+                b.pos.x = x0 - 2.5; w.growTree(x0, 57, z0, false);
+                out.tree = { whileStandingThere: sapling, afterLeaving: B.list[w.getBlock(x0, 58, z0)].name };
+                arena(); for (let x = -2; x <= 2; x++) for (let y = 57; y <= 60; y++) for (let z = -2; z <= 2; z++) set(x, y, z, 0);
+                reset(0.5, 57.01, 0.5); steps(2); set(1, 57, 0, stone);
+                p.inv.clear(); p.inv.add('slab_stone', 5); p.selected = 0;
+                g.setPaused(true); b.pos.y = 57.6; p.yaw = -Math.PI / 2; p.pitch = -0.708;
+                const hit = { x: x0 + 1, y: 57, z: z0, id: stone, face: [-1, 0, 0], dist: 2 };
+                const t = g.placementTarget(hit);
+                const hy = p.eye().y + p.lookDir().y * hit.dist;
+                const half = (hy - Math.floor(hy)) > 0.5 ? 'top' : 'bottom';
+                g.placeBlock(hit, p.heldStack(), I.map.slab_stone);
+                out.slab = { ownCell: !!(t && t.x === x0 && t.y === 57 && t.z === z0), half, placed: B.list[w.getBlock(x0, 57, z0)].name };
+                g.setPaused(false);
+                // back to the spawn, unhurt
+                p.hp = 20; p.hunger = 20; p.saturation = 5; p.dead = false; g._deathHandled = false;
+                for (const k of Object.keys(g.keys)) g.keys[k] = false;
+                const sp = p.spawn; b.pos = { x: sp.x, y: sp.y + 0.5, z: sp.z }; b.vel = { x: 0, y: 0, z: 0 };
+                done(out);
+              } catch (e) { done({ error: String(e) + ' @ ' + (e.stack || '').split('\n').slice(0, 4).join(' | ') }); }
+            })();
+        """)
+        def clean(v):
+            return { k: v[k] for k in v if k != 'first' } if isinstance(v, dict) else v
+        print("physics:", { k: clean(v) for k, v in res.items() } if isinstance(res, dict) else res)
+        if ran(res):
+            t = res["tunnel"]
+            check("physics: 3000 frames of random movement in a 1-wide tunnel never leave it or enter a wall", t["stuck"] == 0 and t["outside"] == 0 and t["leaps"] == 0, t["end"])
+            t = res["tunnelSneakBack"]
+            check("physics: sneaking, backing up and strafing in the tunnel stay inside it", t["stuck"] == 0 and t["outside"] == 0 and t["leaps"] == 0)
+            t = res["tower"]
+            check("physics: towering in a 1x1 shaft with every key mashed stays in the shaft", t["stuck"] == 0 and t["outside"] == 0 and t["leaps"] == 0 and res["towerRose"] > 8,
+                  f"rose {res['towerRose']} blocks")
+            t = res["sand"]
+            check("physics: sand raining down the shaft never lands in the player", t["stuck"] == 0 and t["outside"] == 0 and t["leaps"] == 0, f"ended {t['end']}")
+            t = res["forced"]
+            check("physics: a block forced into the legs lifts the player onto it instead of through the walls", t["stuck"] == 0 and t["outside"] == 0 and t["leaps"] == 0 and res["forcedRose"] > 5,
+                  f"rose {res['forcedRose']} blocks")
+            w = res["wall"]
+            check("physics: a body put into a wall is pushed back out the side it came from", w["stuckAtStart"] and w["pushed"] and w["pushed"]["axis"] == 'x' and w["pushed"]["dir"] == 1 and w["x"] > -1.71 and w["free"], w)
+            rk = res["deepRock"]
+            check("physics: a body teleported deep into rock stays where it is", rk["moved"], rk)
+            s = res["sandSettles"]
+            check("physics: sand settles above a standing player's head", s["onHead"] == 'sand' and s["free"] and s["samePlace"], s)
+            l = res["lava"]
+            check("physics: lava does not turn to stone around a player standing in it", l["whileIn"] == 'lava' and l["afterLeaving"] == 'obsidian', l)
+            t = res["tree"]
+            check("physics: a tree waits until the player steps off its sapling", t["whileStandingThere"] == 'sapling_oak' and t["afterLeaving"] == 'log_oak', t)
+            s = res["slab"]
+            check("physics: a top slab is not placed into the player's own legs", s["ownCell"] and s["half"] == 'top' and s["placed"] == 'air', s)
+        else:
+            check("physics: the probe ran", False, res)
+
         # ================================================================== performance
         res = js(r"""
             const w = new World(%d, new THREE.Scene());

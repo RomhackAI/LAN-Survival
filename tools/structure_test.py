@@ -449,12 +449,17 @@ def main():
         res2 = js("""(function(){
             const st = window.__st;
             const ps = game.mobs.mobs.filter(m => m.type === 'pillager' && m.home && m.home.x === st.cx && m.home.z === st.cz);   // this outpost's own guard
+            const vs = game.mobs.mobs.filter(m => m.captiveOf === st);
+            // the captive is inside the cage (it may hop, and may sit in a corner pocket beside the bars),
+            // never overlapping them: the bars join up, and nothing can squeeze between two posts any more
+            const caged = vs.length > 0 && vs.every(m => !m.dead && m.pos.y >= st.level + 2.9 && m.pos.y <= st.level + 4.6 && Math.abs(m.pos.x - (st.cx - 5.5)) <= 0.7 && Math.abs(m.pos.z - (st.cz + 5.5)) <= 0.7 && !m.body.stuck());
             return { n: ps.length, homes: ps.every(m => m.home && m.home.x === st.cx && m.home.z === st.cz), near: ps.filter(m => Math.hypot(m.pos.x - st.cx, m.pos.z - st.cz) < 40).length,
-                grounded: ps.every(m => isFinite(m.pos.y) && m.pos.y > 0), captive: game.mobs.mobs.filter(m => m.captiveOf === st).length, found: st.found };
+                grounded: ps.every(m => isFinite(m.pos.y) && m.pos.y > 0), captive: vs.length, caged, where: vs.map(m => [+(m.pos.x - st.cx).toFixed(1), +(m.pos.y - st.level).toFixed(2), +(m.pos.z - st.cz).toFixed(1)]), found: st.found };
         })()""")
         print("outpost:", res, res2)
         check("pillagers guard the outpost, bound to it", res2["n"] >= 2 and res2["homes"] and res2["near"] == res2["n"] and res2["grounded"])
         check("the outpost's cage holds a captive villager", res2["captive"] == 1)
+        check("...standing in the cage, not in its bars and not squeezed out between them", res2["caged"])
         check("the outpost is discovered as you arrive", res2["found"] is True)
         time.sleep(4)
         res3 = js("return { shots: window.__shots, hurtGuards: game.mobs.mobs.filter(m => m.type === 'pillager' && m.hp < m.maxHp).length }")

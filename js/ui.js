@@ -132,7 +132,7 @@ const UI = {
 			if (def && def.maxDur && s.dur < def.maxDur) {
 				dur.style.display = 'block';
 				const f = s.dur / def.maxDur;
-				dur.style.width = Math.max(2, f * 36) + 'px';
+				dur.style.transform = 'scaleX(' + Math.max(0.05, f).toFixed(3) + ')';
 				dur.style.background = f > 0.5 ? '#5ae05a' : f > 0.2 ? '#e0c04a' : '#e05050';
 			} else dur.style.display = 'none';
 		} else {
@@ -306,9 +306,11 @@ const UI = {
 			el.classList.add('hidden');
 		const wasOpen = this.open;
 		this.open = null;
+		this._hoverSlot = null;   // (_gather and _countRefresh stay: show() runs this right after a screen was built)
 		this.hideTooltip();   // a slot that disappears under the mouse never gets its mouseleave
-		this.chestKey = null;
-		this.furnaceKey = null;
+		// chestKey and furnaceKey are left alone: show() calls close() right after a screen was
+		// built, and clearing them here once kept the furnace's flame and progress bar still
+		// for good. They are only read while their own screen is open.
 		if (wasOpen === 'trades') this._trader = null;
 		if (wasOpen) this.game.onScreenChanged(null);
 	},
@@ -337,10 +339,8 @@ const UI = {
 				this.els.cursorItem.style.left = (e.clientX - 20) + 'px';
 				this.els.cursorItem.style.top = (e.clientY - 20) + 'px';
 			}
-			if (this._tooltipStack && this.open) {
-				this.els.tooltip.style.left = (e.clientX + 14) + 'px';
-				this.els.tooltip.style.top = (e.clientY + 14) + 'px';
-			}
+			this._tipX = e.clientX; this._tipY = e.clientY;
+			if (this.open && (this._tooltipStack || this._bookTip)) this.placeTooltip();
 		});
 	},
 
@@ -374,7 +374,10 @@ const UI = {
 	 *   - drag a stack (hold LMB, move, release) → moves the whole stack
 	 *   - drag across several slots → spreads items one per slot
 	 *   - right-click → take half / place one; right-drag → one per slot
-	 *   - shift-click → quick move
+	 *   - shift-click → quick move; double-click → gather every stack of that kind
+	 *   - 1–9 over a slot → swap it with that hotbar slot; Q / Ctrl+Q over a slot → drop one / all
+	 *   opts also take: label (shown when the slot is empty), ghost (item icon faintly shown
+	 *   in an empty slot), hotbar (the hotbar index this slot is, if it is one)
 	 */
 	mkSlot(getFn, setFn, opts) {
 		opts = opts || {};
@@ -387,23 +390,36 @@ const UI = {
 		const dur = document.createElement('div');
 		dur.className = 'durbar';
 		el.append(img, cnt, dur);
+		let ghost = null;
+		if (opts.ghost) {
+			ghost = document.createElement('img');
+			ghost.className = 'ghost';
+			ghost.src = itemIconURL(opts.ghost) || '';
+			ghost.draggable = false;
+			el.appendChild(ghost);
+		}
 		const self = this;
-		const refresh = () => { self.renderStackInto(img, cnt, dur, getFn()); };
+		if (opts.hotbar !== undefined) el._hot = opts.hotbar;
+		const refresh = () => {
+			self.renderStackInto(img, cnt, dur, getFn());
+			if (ghost) ghost.style.display = getFn() ? 'none' : 'block';
+			if (el._hot !== undefined && self.game.player) el.classList.toggle('selected', el._hot === self.game.player.selected);
+		};
 		el._get = getFn; el._set = setFn; el._opts = opts; el._refresh = refresh;
 
 		el.addEventListener('mousedown', (e) => {
 			e.preventDefault();
 			// no stopPropagation: the document-level listeners track mouse buttons
 			// for the drag system (see bindGlobal)
-			if (e.button === 0) self.slotClick(el, getFn, setFn, opts, false, e.shiftKey);
-			else if (e.button === 2) self.slotClick(el, getFn, setFn, opts, true, false);
+			if (e.button === 0) self.slotClick(el, getFn, setFn, opts, false, e.shiftKey, e.detail >= 2);
+			else if (e.button === 2) self.slotClick(el, getFn, setFn, opts, true, false, false);
 			refresh();
 			self.game.audioNudge();
 		});
 		el.addEventListener('mouseenter', () => {
 			self._hoverSlot = el;
 			self._tooltipStack = getFn();
-			self.showTooltip(self._tooltipStack);
+			self.showTooltip(self._tooltipStack, opts.label);
 			if (self.drag && el !== self.drag.from && self._btnHeld(self.drag.btn)) self.dragEnter(el);
 		});
 		el.addEventListener('mouseleave', () => {
@@ -413,6 +429,165 @@ const UI = {
 		});
 		refresh();
 		return el;
+	},
+
+	/* ================================================================ container screen pieces */
+	/** A labelled, recessed group of slots. `caption` may be a string or null for none. */
+	mkTray(caption, ...children) {
+		const tray = document.createElement('div');
+		tray.className = 'tray';
+		if (caption !== null && caption !== undefined) {
+			const c = document.createElement('div');
+			c.className = 'trayCaption';
+			c.appendChild(typeof caption === 'string' ? document.createTextNode(caption) : caption);
+			tray.appendChild(c);
+		}
+		tray.append(...children);
+		return tray;
+	},
+
+	/** The top row of a container screen: its name on the left, then (optionally) a note, then buttons. */
+	mkHead(titleText, ...tools) {
+		const head = document.createElement('div');
+		head.className = 'invHead';
+		const title = document.createElement('div');
+		title.className = 'panelTitle';
+		title.textContent = titleText;
+		const spacer = document.createElement('div');
+		spacer.className = 'spacer';
+		head.append(title, spacer, ...tools);
+		return head;
+	},
+
+	/** A small toolbar button for a container screen. */
+	mkTool(text, onClick, title) {
+		const b = document.createElement('button');
+		b.className = 'tbtn';
+		b.textContent = text;
+		if (title) b.title = title;
+		b.onclick = (e) => { e.preventDefault(); onClick(); };
+		b.onmousedown = (e) => e.preventDefault();
+		return b;
+	},
+
+	/** The key hints under a screen: one unbreakable unit per hint, wrapping as a whole. */
+	mkFoot(pairs) {
+		const f = document.createElement('div');
+		f.className = 'invFoot';
+		for (const [key, text] of pairs) {
+			const h = document.createElement('span');
+			h.className = 'hint';
+			const k = document.createElement('kbd'); k.textContent = key;
+			h.append(k, document.createTextNode(text));
+			f.appendChild(h);
+		}
+		return f;
+	},
+
+	/** The player's 27 inventory slots with the hotbar under them, in one labelled tray.
+	    quickMove: { main, hot } - where a shift-click sends a stack from each part. */
+	invTray(player, quickMove) {
+		const main = document.createElement('div');
+		main.className = 'invGrid';
+		for (let i = 9; i < 36; i++) {
+			const idx = i;
+			main.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), { quickMove: quickMove && quickMove.main }));
+		}
+		const hb = document.createElement('div');
+		hb.className = 'invGrid hotrow';
+		for (let i = 0; i < 9; i++) {
+			const idx = i;
+			hb.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), { quickMove: quickMove && quickMove.hot, hotbar: idx }));
+		}
+		return this.mkTray('Inventory', main, hb);
+	},
+
+	/** The hints every container screen shares. */
+	CONTAINER_HINTS: [['Shift-click', 'move a stack'], ['1–9', 'swap with hotbar'], ['2× click', 'gather'], ['Q', 'drop one']],
+
+	/** A key pressed while a container screen is open and the mouse is over a slot. */
+	screenKey(e) {
+		if (e.repeat || !this.game.player) return;
+		if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;   // typing in the recipe search or on a sign
+		if (e.code.startsWith('Digit')) {
+			const n = Number(e.code.slice(5));
+			if (n >= 1 && n <= 9 && this.hotbarSwap(n - 1)) e.preventDefault();
+		} else if (e.code === 'KeyQ') {
+			if (this.dropHovered(e.ctrlKey || e.metaKey)) e.preventDefault();
+		}
+	},
+
+	/** Swap the slot under the mouse with hotbar slot n. */
+	hotbarSwap(n) {
+		const el = this._hoverSlot, player = this.game.player;
+		if (!el || !player || !el.isConnected || el.offsetParent === null || el._opts.output || el._hot === n) return false;
+		const cur = el._get(), hb = player.inv.get(n);
+		if (hb && el._opts.filter && !el._opts.filter(hb)) return false;
+		el._set(hb || null);
+		player.inv.set(n, cur || null);
+		this.hideTooltip();
+		this.showTooltip(el._get(), el._opts.label);
+		this.refreshOpen();
+		this.game.markInvChanged();
+		Sfx.play('click', 0.6);
+		return true;
+	},
+
+	/** Drop one item (or the whole stack) from the slot under the mouse. */
+	dropHovered(all) {
+		const el = this._hoverSlot;
+		if (!el || !el.isConnected || el.offsetParent === null || el._opts.output) return false;
+		const s = el._get();
+		if (!s) return false;
+		const n = all ? s.count : 1;
+		this.game.dropStack({ id: s.id, count: n, dur: s.dur });
+		s.count -= n;
+		el._set(s.count > 0 ? s : null);
+		this.hideTooltip();
+		this.showTooltip(el._get(), el._opts.label);
+		this.refreshOpen();
+		this.game.markInvChanged();
+		return true;
+	},
+
+	/** Pull every stack of the cursor's item from the open containers onto the cursor. */
+	gatherIntoCursor() {
+		const S = this.cursor;
+		if (!S) return;
+		const max = itemStackMax(S.id);
+		for (const arr of this._gather || []) {
+			for (let i = 0; i < arr.length && S.count < max; i++) {
+				const s = arr[i];
+				if (!s || s.id !== S.id || item(s.id)?.maxDur) continue;
+				const n = Math.min(max - S.count, s.count);
+				S.count += n; s.count -= n;
+				if (s.count <= 0) arr[i] = null;
+			}
+		}
+		this.renderCursor();
+	},
+
+	/** Stack up and order runs of slots as one: equal stacks merged, then blocks, food, tools,
+	    combat, materials and the rest, by name. ranges: [[array, from, to], ...] */
+	sortRanges(ranges) {
+		const all = [];
+		for (const [arr, from, to] of ranges) for (let i = from; i < to; i++) { if (arr[i]) all.push(arr[i]); arr[i] = null; }
+		const out = [];
+		for (const s of all) {
+			const max = itemStackMax(s.id);
+			if (!item(s.id)?.maxDur) {
+				const t = out.find((m) => m.id === s.id && m.count < max);
+				if (t) { const n = Math.min(max - t.count, s.count); t.count += n; s.count -= n; if (s.count <= 0) continue; }
+			}
+			out.push(s);
+		}
+		const rank = { blocks: 0, food: 1, tools: 2, combat: 3, materials: 4, misc: 5 };
+		out.sort((a, b) => (rank[item(a.id)?.category] ?? 6) - (rank[item(b.id)?.category] ?? 6) || itemLabel(a.id).localeCompare(itemLabel(b.id)) || b.count - a.count);
+		let k = 0;
+		for (const [arr, from, to] of ranges) for (let i = from; i < to && k < out.length; i++) arr[i] = out[k++];
+		this.refreshOpen();
+		this.game.markInvChanged();
+		Sfx.play('click', 0.7);
 	},
 
 	/** Is the given mouse button currently held? */
@@ -468,7 +643,7 @@ const UI = {
 		this.game.markInvChanged();
 	},
 
-	slotClick(el, getFn, setFn, opts, rightBtn, shift) {
+	slotClick(el, getFn, setFn, opts, rightBtn, shift, dbl) {
 		const cur = getFn();
 		const S = this.cursor;
 		if (opts.output) {
@@ -481,6 +656,21 @@ const UI = {
 			}
 			this.renderCursor();
 			this.refreshOpen();
+			return;
+		}
+		// the second click of a double-click, with something in hand, over an empty slot or the
+		// same item: every stack of that kind in the open containers joins the cursor
+		if (dbl && !rightBtn && S && (!cur || (cur.id === S.id && !item(S.id)?.maxDur))) {
+			if (S.count < itemStackMax(S.id)) {
+				if (cur) {
+					const n = Math.min(itemStackMax(S.id) - S.count, cur.count);
+					S.count += n; cur.count -= n;
+					setFn(cur.count > 0 ? cur : null);
+				}
+				this.gatherIntoCursor();
+			}
+			this.refreshOpen();
+			this.game.markInvChanged();
 			return;
 		}
 		if (shift && cur && opts.quickMove) {
@@ -537,26 +727,46 @@ const UI = {
 		this.game.markInvChanged();
 	},
 
-	showTooltip(s) {
+	/** The tooltip of a stack (or of an empty slot's `label`), kept inside the window. */
+	showTooltip(s, label) {
 		const t = this.els.tooltip;
-		if (!s || !this.open) { t.style.display = 'none'; return; }
+		if (!this.open) { t.style.display = 'none'; return; }
+		if (!s) {
+			if (!label) { t.style.display = 'none'; return; }
+			t.innerHTML = `<b>${escapeHtml(label)}</b>`;
+			this.placeTooltip();
+			return;
+		}
 		const def = item(s.id);
 		if (!def) { t.style.display = 'none'; return; }
 		let html = `<b>${escapeHtml(def.label)}</b>`;
 		if (def.tool) html += `<br>${cap(def.tool.kind)} | ${def.tool.damage} damage | speed ${def.tool.speed}x`;
 		if (def.armor) html += `<br>+${def.armor.points} armor`;
-		if (def.food) html += `<br>Restores ${def.food.hunger / 2} hunger`;
-		if (def.place) html += `<br>Places ${escapeHtml(B.map[def.place]?.label || def.place)}`;
-		if (def.maxDur) html += `<br>Durability ${s.dur}/${def.maxDur}`;
-		if (fuelOf(s.id)) html += `<br>Fuel: ${Math.round(fuelOf(s.id) / 8)} items smelted`;
+		if (def.food) html += `<br>Restores ${def.food.hunger / 2} hunger - hold the right mouse button to eat`;
+		if (getSmeltResult(s.id)) html += `<br><span class="dim">Smelts into ${escapeHtml(itemLabel(getSmeltResult(s.id).id))}</span>`;
+		if (def.place && (B.map[def.place]?.label || def.place) !== def.label) html += `<br><span class="dim">Places ${escapeHtml(B.map[def.place]?.label || def.place)}</span>`;
+		if (def.maxDur) html += `<br><span class="${s.dur / def.maxDur < 0.25 ? 'warn' : 'dim'}">Durability ${s.dur}/${def.maxDur}</span>`;
+		if (fuelOf(s.id)) html += `<br><span class="dim">Fuel: about ${Math.round(fuelOf(s.id) / 8)} items smelted</span>`;
 		t.innerHTML = html;
 		t.style.display = 'block';
+		this.placeTooltip();
+	},
+
+	/** Put the tooltip where the mouse is, unless that would push it off the window. */
+	placeTooltip() {
+		const t = this.els.tooltip;
+		if (t.style.display !== 'block') return;
+		const x = this._tipX === undefined ? 0 : this._tipX, y = this._tipY === undefined ? 0 : this._tipY;
+		t.style.left = Math.max(4, Math.min(x + 14, window.innerWidth - t.offsetWidth - 8)) + 'px';
+		t.style.top = Math.max(4, Math.min(y + 14, window.innerHeight - t.offsetHeight - 8)) + 'px';
 	},
 
 	/* ================================================================ inventory screens */
 	buildInventoryScreen(player, table) {
 		const w = table ? 3 : 2;
 		this.craft = { grid: new Array(w * w).fill(null), w };
+		this._gather = [player.inv.slots];
+		this._countRefresh = null;
 		const panel = document.createElement('div');
 		panel.className = 'panel';
 		const screenEl = table ? this.els.table : this.els.inv;
@@ -564,12 +774,17 @@ const UI = {
 		screenEl.appendChild(panel);
 		// both crafting screens hold a recipe book; only the one being built may stay in the document
 		(this.els[table ? 'inv' : 'table']).innerHTML = '';
-		const head = document.createElement('div');
-		head.className = 'craftHead';
-		const title = document.createElement('div');
-		title.className = 'panelTitle';
-		title.textContent = table ? 'Crafting Table' : 'Inventory';
-		head.appendChild(title);
+
+		// a shift-click wears a piece of armour when its slot is free, then moves between the hotbar and the inventory
+		const wear = (stack) => {
+			const def = item(stack.id);
+			if (def && def.armor && !player.armor.get(def.armor.slot)) { player.armor.set(def.armor.slot, stack); return true; }
+			return false;
+		};
+		const toHotbar = (stack, clear) => { if (wear(stack)) { clear(); return; } if (this.moveToRange(player, stack, 0, 9) === 0) clear(); };
+		const toMain = (stack, clear) => { if (wear(stack)) { clear(); return; } if (this.moveToRange(player, stack, 9, 36) === 0) clear(); };
+
+		const head = this.mkHead(table ? 'Crafting Table' : 'Inventory', this.mkTool('Sort', () => this.sortRanges([[player.inv.slots, 9, 36]]), 'Stack up and sort the inventory (the hotbar is left alone)'));
 		const body = document.createElement('div');
 		body.className = 'craftBody';
 		panel.append(head, body);
@@ -588,7 +803,7 @@ const UI = {
 			};
 			wrap.appendChild(crBtn);
 		}
-		// top row: armor + craft grid
+		// top row: the armour, and the crafting grid leading to its result
 		const top = document.createElement('div');
 		top.className = 'invTop';
 		if (!table) {
@@ -596,35 +811,34 @@ const UI = {
 			armorBox.className = 'armorBox';
 			const labels = ['Helmet', 'Chestplate', 'Leggings', 'Boots'];
 			for (let i = 0; i < 4; i++) {
-				const slot = this.mkSlot(() => player.armor.get(i), (s) => player.armor.set(i, s), {
+				// an empty slot shows a faint outline of the piece that goes there
+				armorBox.appendChild(this.mkSlot(() => player.armor.get(i), (s) => player.armor.set(i, s), {
 					filter: (s) => item(s.id) && item(s.id).armor && item(s.id).armor.slot === i,
-					// shift-clicking an armour slot swaps the piece for whatever matches in the inventory
-					quickMove: (stack, clear) => { const left = this.moveToRange(player, stack, 0, 36); if (left === 0) clear(); },
-				});
-				slot.title = labels[i];
-				armorBox.appendChild(slot);
+					// shift-clicking an armour slot puts the piece back into the inventory
+					quickMove: (stack, clear) => { if (this.moveToRange(player, stack, 0, 36) === 0) clear(); },
+					label: labels[i],
+					ghost: ['iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots'][i],
+				}));
 			}
-			top.appendChild(armorBox);
+			top.appendChild(this.mkTray('Armor', armorBox));
 		}
 		// craft grid
 		const craftBox = document.createElement('div');
 		craftBox.className = 'craftBox';
 		const grid = document.createElement('div');
 		grid.className = 'craftGrid';
-		grid.style.gridTemplateColumns = `repeat(${w}, 1fr)`;
+		grid.style.gridTemplateColumns = `repeat(${w}, var(--slot))`;
 		for (let i = 0; i < w * w; i++) {
 			const idx = i;
-			const slot = this.mkSlot(
+			grid.appendChild(this.mkSlot(
 				() => this.craft.grid[idx],
 				(s) => { this.craft.grid[idx] = s; this.updateCraftResult(player); },
 				{}
-			);
-			grid.appendChild(slot);
+			));
 		}
 		craftBox.appendChild(grid);
 		const arrow = document.createElement('div');
-		arrow.className = 'craftArrow';
-		arrow.textContent = '→';
+		arrow.className = 'craftArrowIcon';
 		craftBox.appendChild(arrow);
 		// result slot
 		const res = this.mkSlot(
@@ -632,6 +846,7 @@ const UI = {
 			() => {},
 			{
 				output: true,
+				label: 'Crafting result',
 				onTake: () => { consumeGrid(this.craft.grid, w); this.updateCraftResult(player); },
 				quickAll: () => {
 					let guard = 0;
@@ -648,42 +863,19 @@ const UI = {
 		);
 		res.classList.add('resultSlot');
 		craftBox.appendChild(res);
-		top.appendChild(craftBox);
+		// the caption line carries a button that takes everything back out of the grid
+		const caption = document.createDocumentFragment();
+		caption.append('Crafting');
+		const gap = document.createElement('div');
+		gap.className = 'spacer';
+		caption.append(gap, this.mkTool('Return', () => { this.returnCraftItems(); this.updateCraftResult(player); this.game.markInvChanged(); }, 'Take everything back out of the grid'));
+		top.appendChild(this.mkTray(caption, craftBox));
 		wrap.appendChild(top);
 
-		// main inventory 27
-		const main = document.createElement('div');
-		main.className = 'invGrid';
-		for (let i = 9; i < 36; i++) {
-			const idx = i;
-			main.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), {
-				quickMove: (stack, clear) => {
-					const def = item(stack.id);
-					// armour is worn with a shift-click when the slot is free
-					if (def && def.armor && !player.armor.get(def.armor.slot)) { player.armor.set(def.armor.slot, stack); clear(); return; }
-					const left = this.moveToRange(player, stack, 0, 9);   // to the hotbar
-					if (left === 0) clear();
-				},
-			}));
-		}
-		wrap.appendChild(main);
-		// hotbar 9
-		const hb = document.createElement('div');
-		hb.className = 'invGrid hotrow';
-		for (let i = 0; i < 9; i++) {
-			const idx = i;
-			hb.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), {
-				quickMove: (stack, clear) => {
-					const def = item(stack.id);
-					if (def && def.armor && !player.armor.get(def.armor.slot)) { player.armor.set(def.armor.slot, stack); clear(); return; }
-					const left = this.moveToRange(player, stack, 9, 36);   // to the main inventory
-					if (left === 0) clear();
-				},
-			}));
-		}
-		wrap.appendChild(hb);
+		wrap.appendChild(this.invTray(player, { main: toHotbar, hot: toMain }));
 		body.appendChild(wrap);
 		this.attachRecipeBook(head, body, player, table);
+		panel.appendChild(this.mkFoot(this.CONTAINER_HINTS));
 		this.updateCraftResult(player);
 	},
 
@@ -733,38 +925,18 @@ const UI = {
 	buildFurnaceScreen(player, key) {
 		this.furnaceKey = key;
 		const ent = this.game.world.entities.get(key);
+		this._gather = [player.inv.slots];
+		this._countRefresh = null;
 		const panel = document.createElement('div');
 		panel.className = 'panel';
 		this.els.furnace.innerHTML = '';
 		this.els.furnace.appendChild(panel);
-		const title = document.createElement('div');
-		title.className = 'panelTitle';
-		title.textContent = ent && ent.variant === 'smoker' ? 'Smoker' : ent && ent.variant === 'blast' ? 'Blast Furnace' : 'Furnace';
-		panel.appendChild(title);
+		panel.appendChild(this.mkHead(ent && ent.variant === 'smoker' ? 'Smoker' : ent && ent.variant === 'blast' ? 'Blast Furnace' : 'Furnace'));
 		const wrap = document.createElement('div');
 		wrap.className = 'furnaceLayout';
 
-		const col = document.createElement('div');
-		col.className = 'furnaceCol';
-		col.appendChild(this.mkSlot(() => ent.input, (s) => { ent.input = s; }, { quickMove: (stack, clear) => { const left = player.inv.addStack(stack); if (left === 0) clear(); } }));
-		const flame = document.createElement('div');
-		flame.className = 'flameBar';
-		flame.innerHTML = '<div class="flameFill"></div>';
-		col.appendChild(flame);
-		col.appendChild(this.mkSlot(() => ent.fuel, (s) => { ent.fuel = s; }, { filter: (s) => fuelOf(s.id) > 0, quickMove: (stack, clear) => { const left = player.inv.addStack(stack); if (left === 0) clear(); } }));
-		wrap.appendChild(col);
-
-		const mid = document.createElement('div');
-		mid.className = 'furnaceMid';
-		const arrow = document.createElement('div');
-		arrow.className = 'progressArrow';
-		arrow.innerHTML = '<div class="progressFill"></div>';
-		mid.appendChild(arrow);
-		wrap.appendChild(mid);
-
-		wrap.appendChild(this.mkSlot(() => ent.output, (s) => { ent.output = s; }, { output: true, quickAll: () => { if (ent.output) { player.inv.addStack(ent.output); ent.output = null; } } }));
-
-		// shift-click: smeltable things go into the input, fuel into the fuel slot, the rest to the other inventory row
+		// shift-click: smeltable things go into the input, fuel into the fuel slot, the rest to the other inventory part
+		const backToInv = (stack, clear) => { if (player.inv.addStack(stack) === 0) clear(); };
 		const furnaceMove = (to) => (stack, clear) => {
 			const put = (slot) => { if (ent[slot]) { if (ent[slot].id !== stack.id || item(stack.id)?.maxDur || ent[slot].count + stack.count > itemStackMax(stack.id)) return false; ent[slot].count += stack.count; } else ent[slot] = stack; clear(); return true; };
 			if (getSmeltResult(stack.id, ent.variant) && put('input')) return;
@@ -772,21 +944,28 @@ const UI = {
 			const left = this.moveToRange(player, stack, to, to + (to === 0 ? 9 : 27));
 			if (left === 0) clear();
 		};
-		const main = document.createElement('div');
-		main.className = 'invGrid';
-		for (let i = 9; i < 36; i++) {
-			const idx = i;
-			main.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), { quickMove: furnaceMove(0) }));
-		}
-		wrap.appendChild(main);
-		const hb = document.createElement('div');
-		hb.className = 'invGrid hotrow';
-		for (let i = 0; i < 9; i++) {
-			const idx = i;
-			hb.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), { quickMove: furnaceMove(9) }));
-		}
-		wrap.appendChild(hb);
+
+		const col = document.createElement('div');
+		col.className = 'furnaceCol';
+		col.appendChild(this.mkSlot(() => ent.input, (s) => { ent.input = s; }, { quickMove: backToInv, label: 'Input: what is to be smelted' }));
+		const flame = document.createElement('div');
+		flame.className = 'flameBar';
+		flame.innerHTML = '<div class="flameFill"></div>';
+		col.appendChild(flame);
+		col.appendChild(this.mkSlot(() => ent.fuel, (s) => { ent.fuel = s; }, { filter: (s) => fuelOf(s.id) > 0, quickMove: backToInv, label: 'Fuel: coal, planks, wood, a lava bucket...' }));
+		const mid = document.createElement('div');
+		mid.className = 'furnaceMid';
+		const arrow = document.createElement('div');
+		arrow.className = 'progressArrow';
+		arrow.innerHTML = '<div class="progressFill"></div>';
+		mid.appendChild(arrow);
+		const row = document.createElement('div');
+		row.className = 'furnaceRow';
+		row.append(col, mid, this.mkSlot(() => ent.output, (s) => { ent.output = s; }, { output: true, label: 'Result', quickAll: () => { if (ent.output) { player.inv.addStack(ent.output); ent.output = null; } } }));
+		wrap.appendChild(this.mkTray('Smelting', row));
+		wrap.appendChild(this.invTray(player, { main: furnaceMove(0), hot: furnaceMove(9) }));
 		panel.appendChild(wrap);
+		panel.appendChild(this.mkFoot(this.CONTAINER_HINTS.concat([['Shift-click', 'ore in, fuel under']])));
 	},
 
 	updateFurnace() {
@@ -811,6 +990,8 @@ const UI = {
 		const isDouble = ent && ent.pair && this.game.world.entities.has(ent.pair);
 		const other = isDouble ? this.game.world.entities.get(ent.pair) : null;
 		const n = isDouble ? 54 : 27;
+		const parts = isDouble ? [ent, other] : [ent];
+		this._gather = [player.inv.slots, ...parts.map((p) => p.items)];
 		// stack a pile into the chest (on top of equal stacks first); returns what did not fit
 		const addToChest = (stack) => {
 			let count = stack.count;
@@ -834,54 +1015,66 @@ const UI = {
 			}
 			return count;
 		};
-		const toChest = (stack, clear) => { const left = addToChest(stack); if (left === 0) clear(); };
-		const title = document.createElement('div');
-		title.className = 'panelTitle';
-		title.textContent = isDouble ? 'Large Chest' : 'Chest';
-		panel.appendChild(title);
+		const toChest = (stack, clear) => { if (addToChest(stack) === 0) clear(); };
+		const afterMove = (moved) => { if (moved) Sfx.play('click', 0.7); this.refreshOpen(); this.game.markInvChanged(); };
+		// everything out of the chest, or the whole inventory (the hotbar stays) into it, or tidy it up
+		const takeAll = () => {
+			let moved = false;
+			for (const part of parts) for (let i = 0; i < 27; i++) {
+				const s = part.items[i];
+				if (!s) continue;
+				const left = player.inv.addStack(s);
+				part.items[i] = left > 0 ? { id: s.id, count: left, dur: s.dur } : null;
+				if (left < s.count) moved = true;
+			}
+			afterMove(moved);
+		};
+		const storeAll = () => {
+			let moved = false;
+			for (let i = 9; i < 36; i++) {
+				const s = player.inv.get(i);
+				if (!s) continue;
+				const left = addToChest(s);
+				player.inv.set(i, left > 0 ? { id: s.id, count: left, dur: s.dur } : null);
+				if (left < s.count) moved = true;
+			}
+			afterMove(moved);
+		};
+		const count = document.createElement('span');
+		count.className = 'invCount';
+		this._countRefresh = () => {
+			let used = 0;
+			for (const part of parts) for (let i = 0; i < 27; i++) if (part.items[i]) used++;
+			count.textContent = `${used} / ${n} used`;
+		};
+		this._countRefresh();
+		panel.appendChild(this.mkHead(isDouble ? 'Large Chest' : 'Chest', count,
+			this.mkTool('Take all', takeAll, 'Move everything from the chest into the inventory'),
+			this.mkTool('Store all', storeAll, 'Move the inventory into the chest (the hotbar stays)'),
+			this.mkTool('Sort', () => this.sortRanges(parts.map((p) => [p.items, 0, 27])), 'Stack up and sort the chest')));
 		const wrap = document.createElement('div');
 		wrap.className = 'invLayout';
 		const chestGrid = document.createElement('div');
 		chestGrid.className = 'invGrid chestGrid';
 		for (let i = 0; i < n; i++) {
-			const idx = i;
-			const inv = i < 27 ? ent : other;
+			const part = i < 27 ? ent : other;
 			const localIdx = i % 27;
 			chestGrid.appendChild(this.mkSlot(
-				() => (i < 27 ? ent : other).items[localIdx],
-				(s) => { (i < 27 ? ent : other).items[localIdx] = s; },
-				{
-					quickMove: (stack, clear) => {
-						const left = this.game.player.inv.addStack(stack);
-						if (left === 0) clear();
-					},
-				}
+				() => part.items[localIdx],
+				(s) => { part.items[localIdx] = s; },
+				{ quickMove: (stack, clear) => { if (player.inv.addStack(stack) === 0) clear(); } }
 			));
 		}
-		wrap.appendChild(chestGrid);
-		const main = document.createElement('div');
-		main.className = 'invGrid';
-		for (let i = 9; i < 36; i++) {
-			const idx = i;
-			main.appendChild(this.mkSlot(
-				() => player.inv.get(idx),
-				(s) => player.inv.set(idx, s),
-				{ quickMove: toChest }
-			));
-		}
-		wrap.appendChild(main);
-		const hb = document.createElement('div');
-		hb.className = 'invGrid hotrow';
-		for (let i = 0; i < 9; i++) {
-			const idx = i;
-			hb.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), { quickMove: toChest }));
-		}
-		wrap.appendChild(hb);
+		wrap.appendChild(this.mkTray(null, chestGrid));
+		wrap.appendChild(this.invTray(player, { main: toChest, hot: toChest }));
 		panel.appendChild(wrap);
+		panel.appendChild(this.mkFoot(this.CONTAINER_HINTS.concat([['Shift-click', 'chest ↔ inventory']])));
 	},
 
 	/* ================================================================ creative */
 	buildCreativeScreen(player) {
+		this._gather = [player.inv.slots];
+		this._countRefresh = null;
 		const panel = document.createElement('div');
 		panel.className = 'panel';
 		this.els.creative.innerHTML = '';
@@ -1086,6 +1279,7 @@ const UI = {
 		}
 		// the recipe book's "can make it" highlighting follows the inventory
 		if (this.open === 'inv' || this.open === 'table') this.renderRecipeEntries();
+		if (this._countRefresh) this._countRefresh();
 	},
 
 	debugText(txt) { this.els.debug.innerHTML = txt; },

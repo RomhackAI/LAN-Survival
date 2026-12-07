@@ -10,6 +10,7 @@ html, body {
 img { image-rendering: pixelated; }
 .hidden { display: none !important; }
 .dim { color: #9aa08f; }
+.warn { color: #ff9a7a; }
 .small { font-size: 12px; }
 
 /* ============================ HUD ============================ */
@@ -33,21 +34,27 @@ img { image-rendering: pixelated; }
 	display: flex; gap: 2px; padding: 3px;
 	background: rgba(10, 12, 16, 0.55); border: 2px solid #2a2d33; border-radius: 4px;
 }
+/* one slot size for every container screen (a touch smaller on short screens, see below) */
+:root { --slot: 46px; --slotIcon: 36px; }
 .slot {
-	position: relative; width: 46px; height: 46px;
-	background: rgba(28, 30, 34, 0.92);
-	border: 1px solid #14161a; border-radius: 2px;
-	box-shadow: inset 1px 1px 0 rgba(255,255,255,0.06), inset -1px -1px 0 rgba(0,0,0,0.5);
+	position: relative; width: var(--slot); height: var(--slot);
+	background: #1b1d22;
+	border: 1px solid #101216; border-radius: 2px;
+	box-shadow: inset 1.5px 1.5px 0 rgba(0,0,0,0.55), inset -1px -1px 0 rgba(255,255,255,0.07);
 }
-.slot img { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 36px; height: 36px; pointer-events: none; }
+.slot img { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: var(--slotIcon); height: var(--slotIcon); pointer-events: none; }
+/* the hovered slot lights up, as in Minecraft */
+.slot:hover::after { content: ''; position: absolute; inset: 1px; background: rgba(255,255,255,0.32); border-radius: 1px; pointer-events: none; }
+.slot.selected { box-shadow: inset 0 0 0 2px rgba(255,255,255,0.85), inset 1.5px 1.5px 0 rgba(0,0,0,0.35); }
+.slot .ghost { position: absolute; left: 50%; top: 50%; width: calc(var(--slotIcon) - 6px); height: calc(var(--slotIcon) - 6px); transform: translate(-50%, -50%); opacity: 0.2; filter: grayscale(1) brightness(1.6); pointer-events: none; }
 .slot .count {
 	position: absolute; right: 3px; bottom: 1px; font-size: 14px; font-weight: bold;
-	color: #fff; text-shadow: 1px 1px 0 #000; pointer-events: none;
+	color: #fff; text-shadow: 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000; pointer-events: none; z-index: 2;
 }
 .slot .slotkey { position: absolute; left: 3px; top: 1px; font-size: 10px; color: #777; pointer-events: none; }
 .slot .durbar {
-	position: absolute; left: 4px; bottom: 3px; height: 4px; width: 36px;
-	background: #e05050; border-radius: 1px; display: none; pointer-events: none;
+	position: absolute; left: 4px; bottom: 3px; height: 4px; width: calc(100% - 8px); transform-origin: left center;
+	background: #e05050; border-radius: 1px; display: none; pointer-events: none; z-index: 2;
 }
 .hotslot.selected { border-color: #fff; box-shadow: 0 0 0 2px #fff3, inset 0 0 0 1px #fff5; }
 #statsRows { position: absolute; bottom: 62px; left: 50%; transform: translateX(-262px); display: flex; flex-direction: column; }
@@ -167,21 +174,44 @@ textarea { width: 100%; resize: none; }
 /* ============================ inventory panels ============================ */
 #invScreen .panel, #tableScreen .panel, #furnaceScreen .panel, #chestScreen .panel, #creativeScreen .panel {
 	/* these panels are generated in-place */
-	background: rgba(18, 20, 25, 0.96);
-	border: 2px solid #3a3f45; border-radius: 6px; padding: 14px 16px;
+	background: rgba(18, 20, 25, 0.97);
+	border: 2px solid #454b53; border-radius: 7px; padding: 14px 16px;
+	box-shadow: inset 0 1px 0 rgba(255,255,255,0.07), 0 8px 40px rgba(0,0,0,0.6);
 }
+/* the name on the left, a note and small buttons on the right */
+.invHead { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; min-height: 28px; }
+.invHead .panelTitle { margin: 0; }
+.invHead .spacer { flex: 1; }
+.invCount { font-size: 12px; color: #8a9184; margin-right: 4px; }
+.tbtn { font-size: 12px; padding: 4px 10px; margin: 0; border-radius: 3px; background: #262b31; border-color: #3c424a; color: #dfe3d8; text-transform: none; letter-spacing: 0; }
+.tbtn:hover { background: #333a43; border-color: #8a8f7a; }
+.tbtn.on { background: #2f5a2f; border-color: #6a9a6a; color: #fff; }
+.invFoot { margin-top: 9px; font-size: 12px; color: #7f8678; line-height: 1.6; }
+/* the hints wrap inside the panel instead of stretching it to their length */
+#invScreen .invFoot, #tableScreen .invFoot, #chestScreen .invFoot, #furnaceScreen .invFoot { width: 0; min-width: 100%; }
+.invFoot .hint { display: inline-block; white-space: nowrap; margin: 0 16px 2px 0; }
+.invFoot kbd { font-family: inherit; font-size: 11px; color: #cfd4c2; background: rgba(255,255,255,0.08); border: 1px solid #3c424a; border-radius: 3px; padding: 0 4px; margin-right: 4px; }
+/* a labelled, recessed group of slots */
+.tray { background: rgba(0, 0, 0, 0.25); border: 1px solid #2a2e34; border-radius: 5px; padding: 5px 6px 6px; }
+.trayCaption { display: flex; align-items: center; gap: 6px; min-height: 18px; margin: 0 0 4px 2px;
+	font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: #8a9184; }
+.trayCaption .spacer { flex: 1; }
 #invScreen, #tableScreen, #furnaceScreen, #chestScreen, #creativeScreen {
 	align-items: center; justify-content: center; display: flex;
 }
 .panelTitle { font-size: 16px; font-weight: bold; margin-bottom: 10px; color: #cfd4c2; }
 .invLayout { display: flex; flex-direction: column; gap: 10px; }
 .invTop { display: flex; gap: 24px; align-items: center; justify-content: center; }
-.armorBox { display: grid; grid-template-columns: 46px; gap: 2px; }
+.armorBox { display: grid; grid-template-columns: var(--slot); gap: 2px; }
 .craftBox { display: flex; align-items: center; gap: 10px; }
 .craftGrid { display: grid; gap: 2px; }
 .craftArrow { font-size: 26px; color: #8a8f7a; }
-.resultSlot { border-color: #6a6f5a; box-shadow: 0 0 0 2px #3a3f45; }
-.invGrid { display: grid; grid-template-columns: repeat(9, 46px); gap: 2px; }
+/* the crafting arrow, drawn: a shaft with a head */
+.craftArrowIcon { width: 36px; height: 20px; position: relative; flex: none; }
+.craftArrowIcon::before { content: ''; position: absolute; left: 0; top: 7px; width: 22px; height: 6px; background: #9aa08f; }
+.craftArrowIcon::after { content: ''; position: absolute; right: 0; top: 0; border-left: 14px solid #9aa08f; border-top: 10px solid transparent; border-bottom: 10px solid transparent; }
+.resultSlot { border-color: #6a6f5a; box-shadow: 0 0 0 2px #4a5058, inset 1.5px 1.5px 0 rgba(0,0,0,0.55); background: #22252b; }
+.invGrid { display: grid; grid-template-columns: repeat(9, var(--slot)); gap: 2px; }
 .invGrid .slot { cursor: pointer; }
 .hotrow { margin-top: 4px; }
 .chestGrid { margin-bottom: 6px; }
@@ -194,7 +224,7 @@ textarea { width: 100%; resize: none; }
 .progressArrow { width: 62px; height: 18px; background: #101318; border: 1px solid #3a3f45; position: relative; }
 .progressFill { height: 100%; width: 0px; background: #d8d8c8; }
 .searchBox { width: 100%; margin-bottom: 8px; }
-.creativeGrid { display: grid; grid-template-columns: repeat(12, 46px); gap: 2px; max-height: 330px; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; scrollbar-color: #4a5058 #1a1d22; }
+.creativeGrid { display: grid; grid-template-columns: repeat(12, var(--slot)); gap: 2px; max-height: 330px; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; scrollbar-color: #4a5058 #1a1d22; }
 .creativeSlot { cursor: pointer; }
 .creativeHead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .switchBtn { font-size: 12px; padding: 4px 10px; margin: 0 0 6px 0; }
@@ -258,6 +288,12 @@ table.keys td { padding: 2px 12px 2px 0; vertical-align: top; line-height: 1.35;
 table.keys td:first-child { white-space: nowrap; }
 table.keys td b { color: #ffe98a; white-space: nowrap; }
 .settingRow select { flex: 1; }
+
+@media (max-height: 700px) {
+	/* only the container screens: the hotbar on the screen keeps its size */
+	#invScreen, #tableScreen, #furnaceScreen, #chestScreen, #creativeScreen, #signScreen { --slot: 42px; --slotIcon: 32px; }
+	.invFoot { display: none; }
+}
 
 /* cursor item & tooltip */
 #cursorItem { position: fixed; z-index: 60; pointer-events: none; display: none; }

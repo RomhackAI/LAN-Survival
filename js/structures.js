@@ -310,7 +310,9 @@ function buildOutpost(gen, st, rng) {
 		}
 	};
 	cage(-6, 5, false); cage(6, 5, true);
-	st.mobs.push({ type: 'villager', x: cx - 6.5, y: L + 3 + 0.05, z: cz + 5.5, opts: { profession: 'farmer' }, role: 'captive' });
+	// the middle of cage(-6, 5): cell cx - 6, so its centre is cx - 5.5 (cx - 6.5 was the cell west of
+	// it, inside the bars - the captive only ever got out because bodies could slip through blocks)
+	st.mobs.push({ type: 'villager', x: cx - 5.5, y: L + 3 + 0.05, z: cz + 5.5, opts: { profession: 'farmer' }, role: 'captive' });
 	for (const [a, u] of [[5, 2], [-5, 0], [0, 7], [2, -6], [-7, -2], [6, 8], [-2, 8]]) st.spawns.push({ x: cx + a + 0.5, y: L + 1.05, z: cz + u + 0.5 });
 	st.guardians = { type: 'pillager', target: 4 + rng.int(3), radius: 30 };
 	st.entry = { x: cx + 0.5, y: L + 1, z: cz + 7.5 };

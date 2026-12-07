@@ -253,9 +253,9 @@ Object.assign(UI, {
 	attachRecipeBook(head, body, player, table) {
 		this._book = { player, w: table ? 3 : 2, open: this._bookOpen !== false, tab: 'all', search: '' };
 		const btn = document.createElement('button');
-		btn.textContent = 'Book';
-		btn.className = 'switchBtn bookToggle';
-		btn.title = 'Toggle the recipe book';
+		btn.textContent = 'Recipes';
+		btn.className = 'tbtn bookToggle';
+		btn.title = 'Show or hide the recipe book';
 		btn.onclick = () => { this._book.open = !this._book.open; this._bookOpen = this._book.open; this.refreshRecipeBook(); };
 		head.appendChild(btn);
 		const book = document.createElement('div');
@@ -492,9 +492,9 @@ Object.assign(UI, {
 			]],
 			['Playing', [
 				['Left mouse', 'Dig (hold it) / attack'], ['Right mouse', 'Place, use, eat, trade (hold to keep placing)'],
-				['1–9, wheel', 'Choose a hotbar slot'], ['E', 'Inventory, 2×2 crafting, the recipe book'],
-				['Right-click a table', '3×3 crafting'], ['Q', 'Drop one item'],
-				['Shift-click', 'Move a stack; craft as many as possible'], ['B', 'Drop or clear a waypoint'],
+				['1–9, wheel', 'Hotbar; in a screen: swap the slot under the mouse'], ['E', 'Inventory, 2×2 crafting, the recipe book'],
+				['Right-click a table', '3×3 crafting'], ['Q', 'Drop one; in a screen: from the slot under the mouse'],
+				['Shift-click', 'Move a stack; wear armour; craft as many as possible'], ['B', 'Drop or clear a waypoint'],
 				['L', 'Advancements and your current goal'], ['F3', 'Debug overlay'], ['Esc', 'Pause and save'],
 			]],
 		];
@@ -527,6 +527,7 @@ Object.assign(UI, {
 			'Your current goal sits at the top left; L lists all of them.',
 			'The compass shows north, your home (⌂) and a waypoint you drop with B (◆). A ✖ marks where you died.',
 			'The recipe book lists every recipe and lights up what you can make. Click one to lay it out.',
+			'Double-click a stack to gather all of that item; Sort tidies the inventory and chests.',
 			'You cannot get lost for good: home is always on the compass, and the pause menu can lower the difficulty.',
 		]) { const li = document.createElement('li'); li.textContent = s; tips.appendChild(li); }
 		guide.appendChild(tips);

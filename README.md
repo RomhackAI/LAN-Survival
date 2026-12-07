@@ -14,7 +14,8 @@ now a real first-person voxel game with villages, structures to discover, weathe
 ![First person view](docs/screenshot_day.png)
 ![Bird's eye view](docs/screenshot_birdseye.png)
 ![Night with torches](docs/screenshot_night.png)
-![The recipe book beside the crafting grid](docs/screenshot_recipebook.png)
+![Inventory and crafting, with the recipe book](docs/screenshot_recipebook.png)
+![A large chest](docs/screenshot_chest.png)
 ![Advancements: your goals, and which one is next](docs/screenshot_advancements.png)
 ![The compass strip, the coordinates and the current goal](docs/screenshot_hud.png)
 
@@ -54,7 +55,10 @@ it later in the pause menu.
 | **Middle mouse** | Pick block (creative) |
 | **1–9** / wheel | Hotbar |
 | **E / I** | Inventory + 2×2 crafting + the recipe book + armor slots (in creative: the full item palette) |
-| **Shift-click** | Move a stack quickly; wear a piece of armor; in the recipe book: craft as many as you can |
+| **Shift-click** | Move a stack quickly (chest ↔ inventory, hotbar ↔ inventory, wear a piece of armor); in the recipe book: craft as many as you can |
+| **1–9** (mouse over a slot) | Swap that slot with the hotbar slot of that number |
+| **Double-click** (mouse over a slot) | Gather every stack of that item onto the cursor |
+| **Q / Ctrl+Q** (mouse over a slot) | Drop one of it / the whole stack |
 | **Q** | Drop one item |
 | **B** | Drop a waypoint where you stand (press again there to clear it) |
 | **L** | Advancements and goals |
@@ -102,7 +106,21 @@ item drops that pop out and magnet to you, block placement with support rules
 (torches pop off, sand & gravel fall), Minecraft-style **smooth lighting + ambient
 occlusion**, full sky/torch light propagation (torches & caves actually work). Chunk
 meshing and streaming run on a per-frame time budget, so walking into new terrain does not
-stutter the view.
+stutter the view. Nothing solid can appear where you stand: sand settles on your head
+rather than in it, lava does not turn to stone around you, trees wait for you to step off
+the sapling, and a slab placed in the upper half of a cell is checked against that half.
+Should a body still end up inside a block, it is pushed back out the shortest way into open
+space - never through the wall, which is how towering up in a one-block shaft once ended in
+a cave or in lava.
+
+**Inventory, crafting and chests** — every container screen is built from labelled trays
+(Armor, Crafting, Chest, Inventory) with the selected hotbar slot marked, a hover highlight
+on each slot, outlines of the pieces that go in the empty armor slots, and a drawn arrow
+from the grid to its result. Tooltips stay on the window and tell you what an ore or food
+smelts into and how much fuel something is. A **Sort** button stacks up and orders the
+inventory or the chest; chests add **Take all** and **Store all** and say how full they are;
+a **Return** button empties the crafting grid. The furnace's flame and progress bar move
+while it is open.
 
 **Recipe book** — the inventory and the crafting table open with a book beside the grid
 that lists all 160+ recipes (and what the furnace turns into what), searchable and sorted
@@ -152,13 +170,15 @@ start beside a village.
 ![Inside a house](docs/screenshot_village_interior.png)
 
 **Structures to discover** — seven more generated structures, each announced the first
-time you walk up to it:
+time you walk up to it. Fence posts and iron bars join up into a continuous barrier, so a
+fence line keeps animals in and the outposts' cages keep their captive:
 
 - **Desert pyramids** — stepped sandstone with a terracotta band; a ladder shaft leads to a
   treasure room of chests around a pressure plate. *Do not step on the plate*: eighteen
   blocks of TNT wait right under it, and they go off in a chain.
 - **Pillager outposts** — a wooden watchtower with a lookout's chest on its deck, a white
-  canopy and iron cages (one still holds a villager you can free), patrolled by pillagers.
+  canopy and iron cages (one still holds a villager you can free - break the bars to let
+  them out), patrolled by pillagers.
 - **Igloos** — snow-block domes with a bed, a furnace and a carpet. Half of them hide a
   trapdoor under that carpet: a ladder down to a basement laboratory and a villager held
   behind iron bars.
@@ -295,14 +315,17 @@ python3 tools/smoke_test.py
 python3 tools/village_test.py [--seed=777]
 
 # the deepslate layer, lava and all seven structures: every block in place, the pyramid's
-# TNT trap, the igloo's sealed cell, outposts' guards, mineshafts, the eye of ender and
-# the end portal (about 4 minutes; it plays through in survival mode)
+# TNT trap, the igloo's sealed cell, outposts' guards and the captive really inside its
+# cage, mineshafts, the eye of ender and the end portal (about 4 minutes; it plays through
+# in survival mode). Run it with a seed whose world lies west of x = 0 too (777 does).
 python3 tools/structure_test.py [--seed=1]
 
 # how it plays: auto-step, jump buffer, coyote time, sprint, hold-to-place, the recipe book,
 # advancements, compass / waypoints / death marker, the difficulty levels, the help screens,
-# the dawn start, save & reload, meshing and frame pacing (about 2 minutes; add
-# --page=websurvival.html to test the single-file build)
+# the dawn start, save & reload, every container screen (sorting, bulk transfer, 1-9,
+# double-click, Q, tooltips), and a body that never phases through walls: forced embeds,
+# falling sand, lava, trees, and thousands of frames of random movement in a tunnel and a
+# shaft (about 2 minutes; add --page=websurvival.html to test the single-file build)
 python3 tools/playability_test.py [--seed=4242]
 
 # syntax check everything
