@@ -529,8 +529,18 @@ const Mesher = {
 		} else if (shape === 'torch') {
 			let ox = 0, oz = 0;
 			if (meta && meta.wall) { ox = meta.wall[0] * 0.22; oz = meta.wall[1] * 0.22; }
+			// The sides run from the foot of the stick to the top of the flame, so the tip glows;
+			// the top face is cut from the flame itself. (This call once passed `true` where a
+			// tint goes, and every torch in the world was painted black.)
+			// In the tile the stick occupies the bottom ten rows (columns 7-8) and the flame the three
+			// rows above it; v is measured from the tile's lower edge.
 			const t = tileOf('torch');
-			this.emitBox(bucket, x, y, z, [7 / 16 + ox, 0, 7 / 16 + oz, 9 / 16 + ox, 10 / 16, 9 / 16 + oz], t, t, t, null, 0, L, true);
+			const H = 10 / 16, TOP = 13 / 16;
+			this.emitBox(bucket, x, y, z, [7 / 16 + ox, 0, 7 / 16 + oz, 9 / 16 + ox, H, 9 / 16 + oz], t, t, t, null, 0, L, null, false, false, null, (c, f) => {
+				if (f[1] === 0) return [f[0] !== 0 ? c[2] : c[0], (c[1] / H) * TOP];
+				if (f[1] === 1) return [c[0], 10 / 16 + (c[2] - 7 / 16) * 1.5];
+				return [c[0], c[2]];
+			});
 		} else if (shape === 'slab') {
 			const top = meta && meta.half === 'top';
 			const t = tileOf(tiles.all);
@@ -654,7 +664,7 @@ const Mesher = {
 	},
 
 	/** Emit a sub-box with proportional UVs (correct for slabs, torches, chests...). */
-	emitBox(bucket, x, y, z, b, tileTopIdx, tileSideIdx, tileBottomIdx, tileFrontIdx, facing, L, tint, thinSides, slabTop, doorHalf) {
+	emitBox(bucket, x, y, z, b, tileTopIdx, tileSideIdx, tileBottomIdx, tileFrontIdx, facing, L, tint, thinSides, slabTop, doorHalf, uvMap) {
 		const T = tint || WHITE;
 		const [x0, y0, z0, x1, y1, z1] = b;
 		const fd = [[0, 0, 1], [1, 0, 0], [0, 0, -1], [-1, 0, 0]][facing || 0];
@@ -677,7 +687,11 @@ const Mesher = {
 			for (let k = 0; k < 4; k++) {
 				const c = q.c[k];
 				let u, v;
-				if (q.f[1] !== 0) {
+				if (uvMap) {
+					// a shape may say which part of its tile each corner shows (measured from the tile's lower left)
+					const m = uvMap(c, q.f);
+					u = uv.u0 + m[0] * (uv.u1 - uv.u0); v = uv.v0 + m[1] * (uv.v1 - uv.v0);
+				} else if (q.f[1] !== 0) {
 					u = uv.u0 + c[0] * (uv.u1 - uv.u0);
 					v = uv.v0 + c[2] * (uv.v1 - uv.v0);
 				} else {

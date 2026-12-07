@@ -106,6 +106,7 @@ const Sfx = {
 			case 'levelup_tool': this.tone(A({ freq: 400, end: 700, dur: 0.15, type: 'triangle', vol: 0.2 })); break;
 			case 'break': this.noise(N({ dur: 0.15, freq: 700, vol: 0.3 })); break;
 			case 'teleport': this.tone(A({ freq: 900, end: 200, dur: 0.25, type: 'sine', vol: 0.25 })); this.tone(A({ freq: 1400, end: 400, dur: 0.2, type: 'sine', vol: 0.15 })); break;
+			case 'golem': this.tone(A({ freq: 96, end: 64, dur: 0.32, type: 'square', vol: 0.1 })); this.tone(A({ freq: 192, end: 140, dur: 0.22, type: 'triangle', vol: 0.08 })); this.noise(N({ dur: 0.1, freq: 600, filt: 'bandpass', q: 2, vol: 0.08 })); break;
 			case 'villager': this.tone(A({ freq: 170 + Math.random() * 50, end: 125, dur: 0.22, type: 'sawtooth', vol: 0.09 })); break;
 		case 'pillager': this.tone(A({ freq: 150 + Math.random() * 30, end: 95, dur: 0.26, type: 'square', vol: 0.07 })); break;
 			case 'villager_no': this.tone(A({ freq: 150, end: 90, dur: 0.3, type: 'square', vol: 0.08 })); break;

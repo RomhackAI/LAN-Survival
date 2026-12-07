@@ -266,9 +266,10 @@ textarea { width: 100%; resize: none; }
 .bookFoot { margin-top: 6px; }
 /* the full-page menu screens sit over the HUD: no hotbar or minimap ghosting through */
 .panel.wide { min-width: 640px; background: #12141a; }
-.helpCols { display: flex; gap: 44px; align-items: flex-start; text-align: left; }
-.helpCols > div:first-child { flex: 0 1 460px; }
-.helpCols > div:last-child { flex: 1 1 420px; min-width: 0; }
+/* the key tables take only the width their longest row needs; the guide gets the rest of a wide window */
+.helpCols { display: flex; gap: 30px; align-items: flex-start; text-align: left; }
+.helpCols > div:first-child { flex: 1 1 460px; min-width: 0; }
+.helpCols > div:last-child { flex: 0 1 auto; min-width: 0; }
 .advGrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0; }
 .advCard { display: flex; align-items: center; gap: 10px; padding: 8px 10px; min-height: 64px;
 	background: rgba(30, 33, 38, 0.8); border: 1px solid #33373d; border-radius: 4px; font-size: 13px; }
@@ -278,10 +279,10 @@ textarea { width: 100%; resize: none; }
 .advCard.earned { border-color: #6a7a3a; background: rgba(40, 50, 30, 0.8); }
 .advCard.next { opacity: 1; border-color: #c9b458; box-shadow: 0 0 0 1px rgba(201, 180, 88, 0.35), 0 0 12px rgba(201, 180, 88, 0.18); }
 .advCard.next b::after { content: ' ← your goal'; color: #ffe98a; font-weight: normal; font-size: 11px; }
-.help h3 { margin: 10px 0 4px; color: #cfd4c2; font-size: 15px; }
+.help h3 { margin: 8px 0 4px; color: #cfd4c2; font-size: 15px; }
 .help h3:first-child { margin-top: 2px; }
-.help ol, .help ul { margin: 2px 0 4px; padding-left: 20px; font-size: 13px; line-height: 1.4; }
-.help li { margin: 3px 0; }
+.help ol, .help ul { margin: 2px 0 4px; padding-left: 20px; font-size: 13px; line-height: 1.36; }
+.help li { margin: 2px 0; }
 .help table.keys + .dim { margin-top: 8px; }
 table.keys { border-collapse: collapse; font-size: 13px; margin-top: 2px; }
 table.keys td { padding: 2px 12px 2px 0; vertical-align: top; line-height: 1.35; }

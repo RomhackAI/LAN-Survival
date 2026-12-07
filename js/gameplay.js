@@ -116,6 +116,8 @@ const ADVANCEMENTS = [
 	{ id: 'armor', tab: 'life', title: 'Suit Up', desc: 'Wear a full suit of armour', icon: 'iron_chestplate', armor: true },
 	{ id: 'trade', tab: 'life', title: 'What a Deal!', desc: 'Trade with a villager', icon: 'emerald', flag: 'traded' },
 	{ id: 'tame', tab: 'life', title: 'Best Friends Forever', desc: 'Tame a wolf with bones', icon: 'bone', flag: 'tamed' },
+	{ id: 'bred', tab: 'life', title: 'The Parrots and the Bats', desc: 'Breed two animals with their favourite food', icon: 'wheat', flag: 'bred' },
+	{ id: 'golem', tab: 'life', title: 'Hired Help', desc: 'Build an iron golem from four blocks of iron and a pumpkin', icon: 'iron_block', flag: 'golem' },
 	{ id: 'web', tab: 'life', title: 'Sticky Situation', desc: 'Walk into a cobweb', icon: 'cobweb', flag: 'webbed' },
 	{ id: 'respawn', tab: 'life', title: 'Post Mortem', desc: 'Die and respawn', icon: 'rotten_flesh', flag: 'died' },
 	// --- exploring the world
@@ -517,7 +519,7 @@ Object.assign(UI, {
 			'Punch a tree for wood. Press E: one log makes four planks, four planks make a crafting table.',
 			'Place the table, right-click it, and craft a pickaxe (three planks over two sticks), then a sword.',
 			'Mine stone for better tools and a furnace. Coal and sticks make torches - monsters only spawn in the dark.',
-			'Kill animals for meat, or trade with the farmers in the village. Sleep in a bed to skip the night.',
+			'Kill animals for meat, or breed them with their favourite food. Trade with the villagers, and sleep in a bed to skip the night.',
 			'Find iron underground (you need a stone pickaxe), diamonds below y=16 - and watch out for lava down there.',
 		]) { const li = document.createElement('li'); li.textContent = s; steps.appendChild(li); }
 		guide.appendChild(steps);
@@ -526,8 +528,9 @@ Object.assign(UI, {
 		for (const s of [
 			'Your current goal sits at the top left; L lists all of them.',
 			'The compass shows north, your home (⌂) and a waypoint you drop with B (◆). A ✖ marks where you died.',
-			'The recipe book lists every recipe and lights up what you can make. Click one to lay it out.',
-			'Double-click a stack to gather all of that item; Sort tidies the inventory and chests.',
+			'The recipe book lights up what you can make. Click one to use it.',
+			'Double-click a stack to gather it all; Sort tidies the rest.',
+			'Four blocks of iron under a pumpkin make an iron golem. It guards the village - so never hit a villager in front of one.',
 			'You cannot get lost for good: home is always on the compass, and the pause menu can lower the difficulty.',
 		]) { const li = document.createElement('li'); li.textContent = s; tips.appendChild(li); }
 		guide.appendChild(tips);

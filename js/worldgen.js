@@ -515,6 +515,10 @@ class WorldGen {
 		if (!Number.isFinite(rx) || !Number.isFinite(rz)) return null;
 		const rng = new RNG(Math.floor(hash3i(rx, 901, rz, this.seed) * 0x7fffffff));
 		if (!rng.chance(0.7)) return null;
+		// Trim - storeys, porches, gardens, the animal pen - is drawn from a stream of its own,
+		// so none of it moves a house: in a world already explored, every chest and every bed
+		// stays exactly where the player left them.
+		const orn = new RNG(Math.floor(hash3i(rx, 5701, rz, this.seed) * 0x7fffffff));
 		const size = VILLAGE_REGION, margin = 44;
 		const cx = rx * size + margin + rng.int(size - 2 * margin);
 		const cz = rz * size + margin + rng.int(size - 2 * margin);
@@ -540,7 +544,7 @@ class WorldGen {
 		const M = biome === 'desert'
 			? { wall: 'sandstone', corner: 'sandstone', floor: 'planks', roof: 'stairs_wood', fill: 'planks', cap: 'slab_wood', path: 'gravel', base: 'sandstone', lawn: 'sand' }
 			: { wall: 'planks', corner: 'log_oak', floor: 'planks', roof: 'stairs_wood', fill: 'planks', cap: 'slab_wood', path: 'gravel', base: 'cobble', lawn: biome === 'snowy' ? 'snow_grass' : 'grass' };
-		const v = { rx, rz, cx, cz, level, biome, M, rects: [], houses: [], paths: new Set(), lamps: [], writes: [], spawn: null };
+		const v = { rx, rz, cx, cz, level, biome, M, rects: [], houses: [], paths: new Set(), lamps: [], writes: [], spawn: null, garden: new Set(), pen: null };
 
 		// writes are absolute: [x, y, z, blockName, meta|null, tag|null, loot?]
 		const set = (x, y, z, name, meta, tag, loot) => { v.writes.push([x, y, z, name, meta || null, tag || null, loot || null]); };
@@ -577,10 +581,20 @@ class WorldGen {
 			return Math.abs(ax) >= Math.abs(az) ? (ax > 0 ? 1 : 3) : (az > 0 ? 0 : 2);
 		};
 		const DIRS4 = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+		const trim = [];   // written after every building is in place
 
 		const buildHouse = (r, profession) => {
 			const w = r.x1 - r.x0 + 1, d = r.z1 - r.z0 + 1;
 			const hx = (r.x0 + r.x1) / 2, hz = (r.z0 + r.z1) / 2;
+			// two kinds of house: the low cottage, and - where there is room - a tall one with a
+			// loft up a ladder. Most doors get a little porch over the doorstep.
+			const tall = w >= 6 && d >= 5 && orn.chance(0.32), WH = tall ? 6 : 3;
+			const porch = orn.chance(0.65);
+			// the bed goes in the corner farthest from the door
+			const bedSpot = () => {
+				if (side === 0 || side === 2) return { bx: r.x0 + 1, bz: side === 0 ? r.z0 + 1 : r.z1 - 1, bedFace: 1 };
+				return { bx: side === 1 ? r.x0 + 1 : r.x1 - 1, bz: r.z0 + 1, bedFace: 0 };
+			};
 
 			// each house sits at its own level: the average ground under it, kept
 			// close to the village level so the whole village steps down a slope
@@ -623,7 +637,7 @@ class WorldGen {
 				for (let y = Math.max(1, h - 3); y < hl; y++) set(x, y, z, M.base);
 				if (inHouse) set(x, hl, z, M.floor);
 				else if (h !== hl) set(x, hl, z, ring ? M.lawn : M.path);   // levelled ground: lawn outside, a gravel margin
-				for (let y = hl + 1; y <= hl + (ring ? 9 : 13); y++) set(x, y, z, 'air');
+				for (let y = hl + 1; y <= hl + (ring ? 9 : 13) + (WH - 3); y++) set(x, y, z, 'air');
 			}
 			// walls: log corners; a window in the middle of every wall and a pair
 			// flanking the door (never in the corner or the doorway itself)
@@ -636,9 +650,9 @@ class WorldGen {
 				const offX = Math.abs(x - Math.round(hx)), offZ = Math.abs(z - Math.round(hz));
 				const isWindow = !corner && !isDoorCell(x, z)
 					&& ((onX && d >= 5 && (offZ === winOff(d) || offZ === 0)) || (onZ && w >= 5 && (offX === winOff(w) || offX === 0)));
-				for (let y = hl + 1; y <= hl + 3; y++) {
+				for (let y = hl + 1; y <= hl + WH; y++) {
 					if (x === dx && z === dz && y <= hl + 2) continue;   // doorway
-					set(x, y, z, corner ? M.corner : (isWindow && y === hl + 2 ? 'glass' : M.wall));
+					set(x, y, z, corner ? M.corner : (isWindow && (y === hl + 2 || (tall && y === hl + 5)) ? 'glass' : M.wall));
 				}
 			}
 			set(dx, hl + 1, dz, 'door', { facing: side, open: false });
@@ -661,6 +675,20 @@ class WorldGen {
 			}
 			const pathStart = [doorOut[0] + dir[0] * 6, doorOut[1] + dir[1] * 6];
 
+			// a porch over the doorstep: two posts at the edge of the walkway and three rows of
+			// slabs from the wall out to them (the walkway clears the eave off the doorstep) -
+			// clear of every other building. It is written once every house is down, so no
+			// later terrace or walkway can cut it away.
+			if (porch && [[-1, 2], [1, 2], [0, 1], [0, 2]].every(([a, b]) => {
+				const qx = doorOut[0] + perp[0] * a + dir[0] * b, qz = doorOut[1] + perp[1] * a + dir[1] * b;
+				return Math.hypot(qx - cx, qz - cz) <= VILLAGE_RADIUS && !v.rects.some((o) => o !== r && inRect(qx, qz, o, 2));
+			})) {
+				trim.push(() => {
+					for (const a of [-1, 1]) for (let y = hl + 1; y <= hl + 3; y++) set(doorOut[0] + perp[0] * a + dir[0] * 2, y, doorOut[1] + perp[1] * a + dir[1] * 2, 'fence');
+					for (let a = -1; a <= 1; a++) for (let b = 0; b <= 2; b++) set(doorOut[0] + perp[0] * a + dir[0] * b, hl + 4, doorOut[1] + perp[1] * a + dir[1] * b, M.cap);
+				});
+			}
+
 			// pitched roof: the ridge runs along the longer axis, stairs step up to it
 			const slopeX = w <= d;
 			const Ws = slopeX ? w : d, Wr = slopeX ? d : w;
@@ -668,7 +696,7 @@ class WorldGen {
 			const upFace = slopeX ? 1 : 0, downFace = slopeX ? 3 : 2;
 			for (let L = 0; L < 8; L++) {
 				const p0 = L - 1, p1 = Ws - L;      // this layer's span along the slope (with overhang)
-				const y = hl + 4 + L;
+				const y = hl + WH + 1 + L;
 				if (p1 - p0 <= 3) {                 // ridge
 					for (let p = p0 + 1; p <= p1 - 1; p++) for (let q = -1; q <= Wr; q++) {
 						const [x, z] = at(p, q);
@@ -682,36 +710,67 @@ class WorldGen {
 				}
 			}
 
+			// the loft of a tall house: a plank floor over the whole room, reached by a ladder in
+			// the corner across from the bed, with a rug, a light and a barrel upstairs
+			const { bx, bz, bedFace } = bedSpot();
+			const hatch = tall ? [bx === r.x0 + 1 ? r.x1 - 1 : r.x0 + 1, bz === r.z0 + 1 ? r.z1 - 1 : r.z0 + 1] : null;
+			if (hatch) {
+				const ux0 = r.x0 + 1, ux1 = r.x1 - 1, uz0 = r.z0 + 1, uz1 = r.z1 - 1;
+				for (let x = ux0; x <= ux1; x++) for (let z = uz0; z <= uz1; z++) if (!(x === hatch[0] && z === hatch[1])) set(x, hl + 4, z, M.floor);
+				const face = hatch[0] === ux0 ? 1 : 3;         // the ladder leans on the wall beside it
+				for (let y = hl + 1; y <= hl + 4; y++) set(hatch[0], y, hatch[1], 'ladder', { facing: face });
+				let lit = false;
+				for (let x = ux0; x <= ux1; x++) for (let z = uz0; z <= uz1; z++) {
+					if (x === hatch[0] && z === hatch[1]) continue;
+					const edge = x === ux0 || x === ux1 || z === uz0 || z === uz1;
+					if (!edge) { set(x, hl + 5, z, lit ? 'white_carpet' : 'torch'); lit = true; }
+				}
+				// a barrel in the corner across the loft from the top of the ladder; a librarian's spare books beside it
+				const cx2 = hatch[0] === ux1 ? ux0 : ux1, cz2 = hatch[1] === uz1 ? uz0 : uz1;
+				set(cx2, hl + 5, cz2, 'barrel');
+				if (profession === 'librarian') {
+					const bx2 = hatch[0] === ux1 ? ux0 : ux1, bz2 = hatch[1] === uz1 ? uz0 + 1 : uz1 - 1;
+					set(cx2, hl + 6, cz2, 'bookshelf');
+					set(bx2, hl + 5, bz2, 'bookshelf');
+				}
+			}
+
 			// interior: a bed in the corner farthest from the door, then profession gear
-			const bedAlongX = side === 0 || side === 2;
-			let bx, bz, bedFace;
-			if (bedAlongX) { bz = side === 0 ? r.z0 + 1 : r.z1 - 1; bx = r.x0 + 1; bedFace = 1; }
-			else { bx = side === 1 ? r.x0 + 1 : r.x1 - 1; bz = r.z0 + 1; bedFace = 0; }
 			set(bx, hl + 1, bz, 'bed', { facing: bedFace });
 			set(bx + DIRS4[bedFace][0], hl + 1, bz + DIRS4[bedFace][1], 'bed_foot', { facing: bedFace });
 			const entry = [dx - DIRS4[side][0], dz - DIRS4[side][1]];
 			const free = [];
 			for (let x = r.x0 + 1; x <= r.x1 - 1; x++) for (let z = r.z0 + 1; z <= r.z1 - 1; z++) {
 				const isBed = (x === bx && z === bz) || (x === bx + DIRS4[bedFace][0] && z === bz + DIRS4[bedFace][1]);
-				if (!isBed && !(x === entry[0] && z === entry[1])) free.push([x, z]);
+				if (!isBed && !(x === entry[0] && z === entry[1]) && !(hatch && x === hatch[0] && z === hatch[1])) free.push([x, z]);
 			}
 			// farthest cells first, so furniture lines the back wall
 			free.sort((a, b) => Math.hypot(a[0] - dx, a[1] - dz) - Math.hypot(b[0] - dx, b[1] - dz));
 			const put = (name, meta, tag, loot) => {
 				const c = free.shift();
-				if (!c) return;
+				if (!c) return null;
 				set(c[0], hl + 1, c[1], name, meta || (tag ? { facing: facingToward(c[0], c[1], hx, hz) } : null), tag, loot);
+				return c;
 			};
 			put('crafting_table');
 			if (profession === 'librarian') { put('bookshelf'); put('bookshelf'); put('bookshelf'); }
-			if (profession === 'blacksmith') { put('furnace', null, 'furnace'); put('iron_block'); }
+			if (profession === 'blacksmith') {
+				const forge = put('furnace', null, 'furnace');
+				put('iron_block');
+				if (forge) {
+					// a chimney above the forge, up through the roof and one block proud of it
+					const p = slopeX ? forge[0] - r.x0 : forge[1] - r.z0;
+					const cap = Math.min(Math.min(p + 1, Ws - p), Math.ceil((Ws - 2) / 2));
+					for (let y = hl + 2; y <= hl + WH + 2 + cap; y++) set(forge[0], y, forge[1], M.base);
+				}
+			}
 			put('chest', null, 'chest', rollLoot(profession));
 			// a torch lights the room: the middle cell, or the first cell no furniture took
 			const mid = [Math.round(hx), Math.round(hz)];
 			const torchCell = free.some((c) => c[0] === mid[0] && c[1] === mid[1]) ? mid : free.shift();
 			if (torchCell) set(torchCell[0], hl + 1, torchCell[1], 'torch');
 
-			v.houses.push({ rect: r, profession, side, level: hl, door: [dx, dz], doorOut, pathStart });
+			v.houses.push({ rect: r, profession, side, level: hl, door: [dx, dz], doorOut, pathStart, tall, porch });
 			return pathStart;
 		};
 
@@ -786,6 +845,27 @@ class WorldGen {
 			count++;
 		}
 		if (v.houses.length === 0) return null;
+		for (const t of trim) t();
+
+		// ---- an animal pen: a fence on a log edge, level with the village, its gap facing the well
+		for (let i = 0; i < 14 && !v.pen; i++) {
+			const pw = 4 + orn.int(2), pd = 4 + orn.int(2);
+			const a = orn.range(0, Math.PI * 2), dd = 12 + orn.range(0, 10);
+			const sx = Math.round(cx + Math.cos(a) * dd), sz = Math.round(cz + Math.sin(a) * dd);
+			const r = { x0: sx - (pw >> 1), x1: sx - (pw >> 1) + pw - 1, z0: sz - (pd >> 1), z1: sz - (pd >> 1) + pd - 1 };
+			if (r.x0 < cx - VILLAGE_RADIUS + 2 || r.x1 > cx + VILLAGE_RADIUS - 2 || r.z0 < cz - VILLAGE_RADIUS + 2 || r.z1 > cz + VILLAGE_RADIUS - 2) continue;
+			if (Math.hypot(Math.max(r.x0 - cx, 0, cx - r.x1), Math.max(r.z0 - cz, 0, cz - r.z1)) < 6 || overlaps(r, 3)) continue;
+			v.rects.push(r);
+			flatten(r, level + 6);
+			const alongX = (r.x1 - r.x0) >= (r.z1 - r.z0), mx = Math.round((r.x0 + r.x1 - 1) / 2), mz = Math.round((r.z0 + r.z1 - 1) / 2);
+			const gap = alongX ? (cz > (r.z0 + r.z1) / 2 ? [mx, r.z1] : [mx, r.z0]) : (cx > (r.x0 + r.x1) / 2 ? [r.x1, mz] : [r.x0, mz]);
+			for (let x = r.x0; x <= r.x1; x++) for (let z = r.z0; z <= r.z1; z++) {
+				const edge = x === r.x0 || x === r.x1 || z === r.z0 || z === r.z1;
+				set(x, level, z, edge ? M.corner : M.lawn);
+				if (edge && !(x === gap[0] && z === gap[1])) set(x, level + 1, z, 'fence');
+			}
+			v.pen = { rect: r, gap, level, x: (r.x0 + r.x1 + 1) / 2, z: (r.z0 + r.z1 + 1) / 2, kinds: orn.pick([['sheep', 'cow'], ['cow', 'pig'], ['chicken', 'pig'], ['sheep', 'chicken'], ['cow'], ['pig'], ['sheep']]) };
+		}
 
 		// ---- gravel paths: an L from every door to the well, two blocks wide
 		const addPath = (fromX, fromZ) => {
@@ -814,6 +894,47 @@ class WorldGen {
 				for (let f = 1; f <= 3 && !placed; f++) {
 					placed = addLamp(h.doorOut[0] + perp[0] * 2 * s + dir[0] * f, h.doorOut[1] + perp[1] * 2 * s + dir[1] * f);
 				}
+			}
+		}
+
+		// ---- gardens: flowers in front of the houses, bushes on open ground, and pumpkins or
+		// melons by the farm - never on a path, a walkway or a lamp post
+		const onWalk = (x, z) => v.houses.some((h) => {
+			const dir = DIRS4[h.side];
+			const a = (x - h.doorOut[0]) * dir[1] + (z - h.doorOut[1]) * dir[0], b = (x - h.doorOut[0]) * dir[0] + (z - h.doorOut[1]) * dir[1];
+			return Math.abs(a) <= 2 && b >= -1 && b <= 7;
+		});
+		const open = (x, z, pad) => Math.hypot(x - cx, z - cz) <= VILLAGE_RADIUS - 1 && isFree(x, z, pad) && !v.paths.has(x + ',' + z)
+			&& !v.lamps.some(([lx, lz]) => Math.hypot(lx - x, lz - z) < 2) && !onWalk(x, z);
+		const sow = (x, z, name) => { set(x, this.heightAt(x, z) + 1, z, name); v.garden.add(x + ',' + z); };
+		if (v.biome === 'plains' || v.biome === 'forest') {
+			for (const h of v.houses) {
+				const dir = DIRS4[h.side], perp = [dir[1], dir[0]];
+				for (const a of [-4, -3, 3, 4]) {
+					const x = h.doorOut[0] + perp[0] * a + dir[0] * 2, z = h.doorOut[1] + perp[1] * a + dir[1] * 2;
+					if (open(x, z, 1) && orn.chance(0.55)) sow(x, z, orn.pick(['flower_poppy', 'flower_dandelion', 'flower_blue', 'tall_grass']));
+				}
+			}
+			for (let i = 0, n = 0; i < 70 && n < 8; i++) {
+				const a = orn.range(0, Math.PI * 2), dd = 8 + orn.range(0, 14), x = Math.round(cx + Math.cos(a) * dd), z = Math.round(cz + Math.sin(a) * dd);
+				if (!open(x, z, 2)) continue;
+				const h = this.heightAt(x, z);
+				set(x, h + 1, z, 'leaves_oak');
+				if (orn.chance(0.35)) set(x, h + 2, z, 'leaves_oak');
+				v.garden.add(x + ',' + z);
+				n++;
+			}
+		}
+		if (v.farm) {
+			const fr = v.farm;
+			for (let i = 0, n = 0; i < 40 && n < 3; i++) {
+				const side = orn.int(4);
+				let x, z;
+				if (side < 2) { x = fr.x0 + orn.int(fr.x1 - fr.x0 + 1); z = side === 0 ? fr.z0 - 2 - orn.int(2) : fr.z1 + 2 + orn.int(2); }
+				else { z = fr.z0 + orn.int(fr.z1 - fr.z0 + 1); x = side === 2 ? fr.x0 - 2 - orn.int(2) : fr.x1 + 2 + orn.int(2); }
+				if (!open(x, z, 0) || !orn.chance(0.6)) continue;
+				sow(x, z, orn.chance(0.5) ? 'pumpkin' : 'melon');
+				n++;
 			}
 		}
 
@@ -871,6 +992,9 @@ class WorldGen {
 	villageBlocked(x, z, tree) {
 		const v = this.villageForBlock(x, z);
 		if (!v) return false;
+		// nothing sown in a garden may be grown over, and no tree may leaf over one
+		if (v.garden && v.garden.has(x + ',' + z)) return true;
+		if (tree && v.garden) for (const k of v.garden) { const [gx, gz] = k.split(',').map(Number); if (Math.abs(gx - x) <= 3 && Math.abs(gz - z) <= 3) return true; }
 		if (tree && Math.hypot(x - v.cx, z - v.cz) < 26) return true;
 		if (v.paths.has(x + ',' + z)) return true;
 		for (let i = 0; i < v.lamps.length; i++) if (v.lamps[i][0] === x && v.lamps[i][1] === z) return true;

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Playability integration test: controls (auto-step, jump buffer, coyote time, sprint,
 hold-to-place), the recipe book, advancements and goals, compass / waypoints / the death
-marker, difficulty levels, the help screen, the dawn start and the frame budget.
+marker, difficulty levels, the help screen, the dawn start, bodies never phasing, village
+life (fleeing villagers, the iron golem, breeding, mob skins and block tiles) and the frame
+budget.
 
 Usage: python3 tools/playability_test.py [--seed=4242] [--page=websurvival.html]
 Needs selenium + Firefox + geckodriver (same as smoke_test.py).
@@ -968,6 +970,186 @@ def main():
             check("physics: a top slab is not placed into the player's own legs", s["ownCell"] and s["half"] == 'top' and s["placed"] == 'air', s)
         else:
             check("physics: the probe ran", False, res)
+
+        # ================================================================== village life
+        # Villagers used to run at whoever hit them. Now they run away, the village's iron golem
+        # takes the matter up, animals can be bred, and every mob and block wears a painted skin.
+        res = d.execute_async_script(r"""
+            const done = arguments[arguments.length - 1];
+            (async () => {
+              try {
+                const g = game, w = g.world, p = g.player, out = {};
+                const x0 = Math.floor(p.pos.x) + 40, z0 = Math.floor(p.pos.z) + 30;   // inside the streamed chunks
+                for (let cx = -1; cx <= 1; cx++) for (let cz = -1; cz <= 1; cz++) w.ensureChunk((x0 >> 4) + cx, (z0 >> 4) + cz);
+                if (!w.readyAround(x0 + 0.5, z0 + 0.5)) return done({ error: 'arena chunks not ready' });
+                UI.close(); g.state = 'playing'; g.mobs.spawnTimer = 1e9;
+                // open air over a floor of stone at y = 59
+                for (let x = -6; x <= 10; x++) for (let z = -8; z <= 12; z++) { for (let y = 58; y < WORLD_H; y++) w.setBlock(x0 + x, y, z0 + z, 0, { save: false }); w.setBlock(x0 + x, 59, z0 + z, blkId('stone'), { save: false }); }
+                const F = 60.01;
+                const run = (n, until) => { for (let i = 0; i < n && !(until && until()); i++) g._loop(1 / 60); };
+                const place = (x, z, mode) => {
+                    p.setGameMode(mode); p.dead = false; g._deathHandled = false; p.hp = 20; p.hunger = 20; p.fallStart = null; p.fireT = 0;
+                    p.body.pos = { x: x0 + x, y: F, z: z0 + z }; p.body.vel = { x: 0, y: 0, z: 0 }; p.yaw = 0; p.pitch = 0;
+                };
+
+                // ---- a villager that is hit runs away from the player who hit it
+                place(0.5, 3.5, 'survival');
+                const v = g.mobs.spawn('villager', x0 + 0.5, F, z0 + 0.5); v.__t = true; v.home = { x: x0, z: z0 };
+                const dz0 = v.pos.z - p.pos.z;
+                v.takeDamage(1, { x: 0, z: -1 }, p);
+                const fleeing = v.fleeT > 0;
+                run(75);
+                out.flee = { fleeing, dzBefore: +dz0.toFixed(2), dzAfter: +(v.pos.z - p.pos.z).toFixed(2), dxAfter: +(v.pos.x - p.pos.x).toFixed(2) };
+                v.dead = true;
+
+                // ---- a golem takes on any monster that comes near, and wins
+                const gm = g.mobs.spawn('iron_golem', x0 + 0.5, F, z0 + 0.5); gm.__t = true; gm.home = { x: x0, z: z0 };
+                const fo = g.mobs.spawn('spider', x0 + 5.5, F, z0 + 0.5); fo.__t = true;
+                const hits = []; const oTD = fo.takeDamage.bind(fo); fo.takeDamage = (n, k, by) => { if (by === gm) hits.push(n); return oTD(n, k, by); };
+                let targeted = false;
+                run(600, () => { if (gm.target === fo) targeted = true; return fo.dieT >= 0; });
+                out.defend = { targeted, hits: hits.length, monsterDead: fo.dieT >= 0 || fo.hp <= 0, golemHp: gm.hp };
+
+                // ---- a player who hurts a villager in a golem's sight is chased off
+                const v2 = g.mobs.spawn('villager', x0 + 1.5, F, z0 + 1.5), v3 = g.mobs.spawn('villager', x0 - 1.5, F, z0 + 1.5);
+                v2.__t = v3.__t = true;
+                place(0.5, 9.5, 'survival');
+                gm.golemAnger = 0; gm.target = null;
+                v2.takeDamage(1, null, p);
+                const angry = gm.golemAnger, scatter = v3.fleeT > 0, hp0 = p.hp;
+                let turned = false;
+                run(420, () => { if (gm.target === p) turned = true; return p.hp < hp0; });
+                out.anger = { golemAnger: angry, neighbourScatters: scatter, turned, playerHp: p.hp, hp0 };
+                // ... until it calms down, and never on a creative player
+                gm.golemAnger = 0.02; run(4);
+                out.anger.calm = gm.golemAnger === 0 && gm.target !== p;
+                place(0.5, 9.5, 'creative'); v3.fleeT = 0;
+                v2.takeDamage(1, null, p);
+                out.anger.creativeIgnored = !(gm.golemAnger > 0) && !(v3.fleeT > 0);
+
+                // ---- a golem slain by a player drops iron
+                p.setGameMode('survival');
+                const n0 = g.drops.drops.length;
+                gm.takeDamage(999, null, p);
+                out.golemDrops = g.drops.drops.slice(n0).map(dr => dr.stack.id).sort();
+                run(40);
+
+                // ---- four blocks of iron under a pumpkin raise a golem - and the pumpkin has to go on last
+                const iron = blkId('iron_block'), pumpkin = I.map.pumpkin;
+                const golemsNear = (bx, bz) => g.mobs.mobs.filter(m => m.def.golem && !m.dead && Math.abs(m.pos.x - bx - 0.5) < 1 && Math.abs(m.pos.z - bz - 0.5) < 1).length;
+                const build = (shape) => {
+                    const bx = x0 - 4, bz = z0 + 4, by = 60;
+                    for (let dx = -1; dx <= 1; dx++) for (let dy = 0; dy <= 5; dy++) w.setBlock(bx + dx, by + dy, bz, 0, { save: false });
+                    if (shape !== 'none') { w.setBlock(bx, by, bz, iron); w.setBlock(bx, by + 1, bz, iron); }
+                    if (shape === 'T') { w.setBlock(bx - 1, by, bz, iron); w.setBlock(bx + 1, by, bz, iron); }
+                    p.setGameMode('survival'); p.inv.clear(); p.inv.add('pumpkin', 3); p.selected = 0;
+                    // the player hovers straight above, looking down
+                    p.body.pos = { x: bx + 0.5, y: by + (shape === 'none' ? 2.2 : 4.2), z: bz + 0.5 }; p.yaw = 0; p.pitch = -Math.PI / 2; p.body.vel = { x: 0, y: 0, z: 0 };
+                    const hit = g.rayBlock(false);
+                    if (!hit) return { error: 'no block in reach' };
+                    g.placeBlock(hit, p.heldStack(), pumpkin);
+                    const r = { face: [hit.x - bx, hit.y - by, hit.z - bz, hit.face.join('')], golems: golemsNear(bx, bz), base: B.list[w.getBlock(bx, by, bz)].name, top: B.list[w.getBlock(bx, by + 2, bz)].name, pumpkins: p.inv.count('pumpkin') };
+                    if (shape === 'column') {
+                        // the arms go on afterwards: the pumpkin is already sitting there, so nothing happens
+                        w.setBlock(bx - 1, by, bz, iron, { save: false }); w.setBlock(bx + 1, by, bz, iron, { save: false });
+                        r.golemsAfterArms = golemsNear(bx, bz);
+                    }
+                    return r;
+                };
+                out.buildT = build('T');
+                out.advGolem = !!p.adv.golem;
+                g.mobs.mobs.filter(m => m.def.golem && !m.dead).forEach(m => m.dead = true);
+                run(40);                                   // the fallen golem is cleared away; no blocks go into a body
+                out.buildColumn = build('column');
+                out.buildNone = build('none');
+
+                // ---- breeding: feed two animals and they run to each other; the baby is born between them
+                place(9.5, 10.5, 'survival');
+                const cowA = g.mobs.spawn('cow', x0 + 3.5, F, z0 + 6.5), cowB = g.mobs.spawn('cow', x0 + 7.5, F, z0 + 6.5);
+                cowA.__t = cowB.__t = true;
+                p.inv.clear(); p.inv.add('wheat', 3); p.inv.add('carrot', 1); p.selected = 0;
+                const cows = () => g.mobs.mobs.filter(m => m.type === 'cow' && !m.dead && (m.__t || m.baby)).length;
+                const cows0 = cows();
+                const rWrong = g.mobInteract(cowA, p.inv.slots[1]);
+                const lovedAfterWrong = cowA.loveT > 0;
+                g.mobInteract(cowA, p.heldStack());
+                const lovedA = cowA.loveT > 0;
+                run(10);
+                const stillTwo = cows();
+                g.mobInteract(cowB, p.heldStack());
+                const lovedB = cowB.loveT > 0, beforeMeeting = cows();
+                run(400, () => cows() > cows0);
+                const babies = g.mobs.mobs.filter(m => m.type === 'cow' && m.baby);
+                const baby = babies[0];
+                out.breed = { wrongFood: !rWrong && !lovedAfterWrong, lovedA, lovedB, noInstantBaby: stillTwo === cows0 && beforeMeeting === cows0, wheatLeft: p.inv.count('wheat'),
+                              cowsBefore: cows0, cowsAfter: cows(), babies: babies.length, scale: baby && +baby.group.scale.x.toFixed(2), height: baby && +baby.body.h.toFixed(2), adultHeight: +cowA.body.h.toFixed(2),
+                              adv: !!p.adv.bred, cooldown: cowA.breedCd > 0, moved: Math.hypot(cowA.pos.x - cowB.pos.x, cowA.pos.z - cowB.pos.z) < 2.5 };
+                out.breed.babyCannotBreed = baby ? g.mobInteract(baby, p.heldStack()) !== true : false;
+                if (baby) { baby.growT = 0.02; run(3); }
+                out.breed.grown = !!baby && !baby.baby && baby.group.scale.x === 1 && baby.body.h === cowA.body.h;
+
+                // ---- every mob is dressed in a painted skin
+                out.skins = {};
+                for (const t of Object.keys(MOB_DEFS)) {
+                    const m = g.mobs.spawn(t, x0 + 2.5, F, z0 + 10.5);
+                    let meshes = 0, skinned = 0;
+                    m.group.traverse(o => { if (o.isMesh) { meshes++; if (o.material && o.material.map && o.material.map.image && o.material.map.image.width > 0) skinned++; } });
+                    out.skins[t] = { meshes, skinned, head: !!(m.parts && m.parts.head && m.parts.head.material.map) };
+                    m.dead = true;
+                }
+
+                // ---- block textures: every tile an opaque cube shows is fully painted and has some variety
+                const actx = atlasCanvas.getContext('2d'), seen = new Set(), unpainted = [], flat = [];
+                for (const bdef of B.list) {
+                    if (!bdef || !bdef.id || bdef.shape !== 'cube' || !bdef.opaque) continue;
+                    for (const tname of Object.values(bdef.tiles)) {
+                        if (seen.has(tname)) continue; seen.add(tname);
+                        const idx = typeof tname === 'number' ? tname : TileIndex[tname];
+                        const data = actx.getImageData((idx % 16) * 16, (idx >> 4) * 16, 16, 16).data, tones = new Set();
+                        let bare = 0;
+                        for (let i = 0; i < data.length; i += 4) { if (data[i + 3] < 250) bare++; tones.add(data[i] + ',' + data[i + 1] + ',' + data[i + 2]); }
+                        if (bare) unpainted.push(tname + ':' + bare);
+                        if (tones.size < 4) flat.push(tname + ':' + tones.size);
+                    }
+                }
+                out.tiles = { checked: seen.size, unpainted, flat };
+
+                // tidy up: the test animals go, and the player is back where they started
+                g.mobs.mobs.forEach(m => { if (m.__t || m.baby) m.dead = true; });
+                place(0.5, 9.5, 'survival'); p.inv.clear();
+                done(out);
+              } catch (e) { done({ error: String(e) + ' @ ' + (e.stack || '').split('\n').slice(0, 3).join(' | ') }); }
+            })();
+        """)
+        if ran(res):
+            f = res["flee"]
+            check("village life: a villager that is hit runs away from the player", f["fleeing"] and f["dzAfter"] < f["dzBefore"] - 1.5 and abs(f["dxAfter"]) < 2, f)
+            df = res["defend"]
+            check("village life: an iron golem attacks a monster that comes near, and kills it", df["targeted"] and df["hits"] >= 2 and df["monsterDead"] and df["golemHp"] > 0, df)
+            a = res["anger"]
+            check("village life: hurting a villager near a golem turns the golem on the player", a["golemAnger"] > 0 and a["neighbourScatters"] and a["turned"] and a["playerHp"] < a["hp0"], a)
+            check("village life: the golem calms down again, and never turns on a creative player", a["calm"] and a["creativeIgnored"], a)
+            check("village life: a golem slain by a player drops iron", "iron_ingot" in res["golemDrops"], res["golemDrops"])
+            bo = res["buildT"]
+            check("village life: a pumpkin set on four iron blocks raises a golem", bo["golems"] == 1 and bo["base"] == 'air' and bo["top"] == 'air' and bo["pumpkins"] == 2 and res["advGolem"], bo)
+            if not (ran(res["buildColumn"]) and ran(res["buildNone"])):
+                check("village life: the build probes ran", False, [res["buildColumn"], res["buildNone"]])
+            bc = res["buildColumn"]
+            check("village life: a pumpkin set before the iron is complete does nothing - even once it is", bc["golems"] == 0 and bc["top"] == 'pumpkin' and bc["golemsAfterArms"] == 0, bc)
+            bn = res["buildNone"]
+            check("village life: a pumpkin without iron is just a pumpkin", bn["golems"] == 0 and bn["base"] == 'pumpkin' and bn["pumpkins"] == 2, bn)
+            br = res["breed"]
+            check("village life: only the right food puts an animal in love", br["wrongFood"] and br["lovedA"] and br["lovedB"] and br["wheatLeft"] == 1 and br["noInstantBaby"], br)
+            check("village life: two animals in love meet, and a baby is born between them", br["babies"] == 1 and br["cowsAfter"] == br["cowsBefore"] + 1 and br["moved"] and br["scale"] < 0.6 and br["height"] < br["adultHeight"] and br["adv"] and br["cooldown"], br)
+            check("village life: a baby cannot breed, and grows up", br["babyCannotBreed"] and br["grown"], br)
+            sk = res["skins"]
+            check("village life: every mob wears a painted skin", all(v["head"] or v["skinned"] >= max(1, v["meshes"] // 2) for v in sk.values()),
+                  ", ".join(f"{k} {v['skinned']}/{v['meshes']}" + ("" if v["head"] else " (head not skinned)") for k, v in sk.items()))
+            t = res["tiles"]
+            check("block textures: every tile an opaque cube shows is fully painted and varied", not t["unpainted"] and not t["flat"],
+                  f"{t['checked']} tiles" + (f"; unpainted {t['unpainted']}, flat {t['flat']}" if t["unpainted"] or t["flat"] else ""))
+        else:
+            check("village life: the probe ran", False, res)
 
         # ================================================================== performance
         res = js(r"""

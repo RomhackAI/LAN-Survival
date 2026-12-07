@@ -291,6 +291,7 @@ class Game {
 		// solid blocks must never appear inside a player or a mob: falling sand settles on top
 		// of them instead, lava does not turn to stone around them, a tree waits for them to move
 		this.world.blocksEntity = (x, y, z, id) => this.entityBlocks({ x, y, z }, B.list[id], null);
+		this.mobs.onBred = () => Advancements.flag(this, 'bred');
 		this.world.onLavaHarden = (x, y, z) => {
 			const p = this.player.pos;
 			if (Math.hypot(x - p.x, z - p.z) > 24) return;
@@ -387,32 +388,54 @@ class Game {
 	buildPlayerModel() {
 		if (this.playerModel) { this.scene.add(this.playerModel); return; }
 		const g = new THREE.Group();
-		const mk = (w, h, d, color, x, y, z, pivotTop) => {
-			const geo = new THREE.BoxGeometry(w, h, d);
-			if (pivotTop) geo.translate(0, -h / 2, 0);
-			const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color }));
-			m.position.set(x, y, z);
-			g.add(m);
-			return m;
+		// The player wears what everything else that walks wears: a painted skin - hair and a
+		// face, a teal shirt with rolled-up sleeves, trousers and shoes - every face of every
+		// part shaded by its direction (see the skin kit in mobs.js).
+		const SKINC = 0xd9a97a, HAIR = 0x3b2a1e, SHIRT = 0x0f9d9a, PANTS = 0x353a86, SHOE = 0x26262c;
+		const hairRows = (F, s, n) => { for (let y = 0; y < n; y++) for (let x = 0; x < F.W; x++) F.px(x, y, tintc(rgbOf(HAIR), 0.86 + hash01(x, y, s) * 0.26)); };
+		const sleeve = (F, s) => {
+			for (let y = 0; y < 9; y++) for (let x = 0; x < F.W; x++) F.px(x, y, tintc(rgbOf(SHIRT), 0.94 + hash01(x, y, s) * 0.1));
+			F.hline(8, 0, F.W - 1, tintc(rgbOf(SHIRT), 0.78));   // the hem
 		};
-		// steve-ish: skin head, cyan shirt, blue pants
-		const legs = [mk(0.24, 0.78, 0.24, 0x35357d, -0.13, 0.78, 0, true), mk(0.24, 0.78, 0.24, 0x35357d, 0.13, 0.78, 0, true)];
-		const body = mk(0.52, 0.72, 0.3, 0x00a8a8, 0, 1.14, 0);
-		const arms = [mk(0.2, 0.72, 0.2, 0x00a8a8, -0.36, 1.44, 0, true), mk(0.2, 0.72, 0.2, 0x00a8a8, 0.36, 1.44, 0, true)];
-		const head = mk(0.48, 0.48, 0.48, 0xd8a878, 0, 1.78, 0);
-		// face
-		const face = (w, h, d, color, x, y, z, parent) => {
-			const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color }));
-			m.position.set(x, y, z);
-			(parent || g).add(m);
-			return m;
-		};
-		face(0.09, 0.06, 0.03, 0x2a2a4a, -0.11, 0.03, -0.25, head);
-		face(0.09, 0.06, 0.03, 0x2a2a4a, 0.11, 0.03, -0.25, head);
-		face(0.16, 0.05, 0.03, 0x5a3a24, -0.12, 0.14, -0.25, head);
-		face(0.16, 0.05, 0.03, 0x5a3a24, 0.12, 0.14, -0.25, head);
+		// on the left side of the head the face is at the left edge of the skin, on the right side at the right edge
+		const head = mkPart(g, 0.48, 0.48, 0.48, hide('player-head', SKINC, { cell: 6, dark: 0.95, light: 1.04, jitter: 0.02, detail: {
+			front: (F, s) => {
+				for (let x = 0; x < F.W; x++) { const n = x < F.W / 2 ? 3 : 2; for (let y = 0; y < n; y++) F.px(x, y, tintc(rgbOf(HAIR), 0.86 + hash01(x, y, s) * 0.26)); }   // parted hair
+				F.rect(2, 5, 1, 2, 0xf6f6f2); F.rect(3, 5, 1, 2, 0x2f5490);          // eyes: white, iris
+				F.rect(8, 5, 1, 2, 0x2f5490); F.rect(9, 5, 1, 2, 0xf6f6f2);
+				F.rect(5, 7, 2, 2, tintc(rgbOf(SKINC), 0.84));                          // the nose
+				F.rect(4, 10, 4, 1, tintc(rgbOf(SKINC), 0.64));                          // the mouth
+			},
+			back: (F, s) => hairRows(F, s, 8),
+			left: (F, s) => { hairRows(F, s, 4); F.vline(0, 4, 6, HAIR); },
+			right: (F, s) => { hairRows(F, s, 4); F.vline(F.W - 1, 4, 6, HAIR); },
+			top: (F, s) => { for (let y = 0; y < F.H; y++) for (let x = 0; x < F.W; x++) F.px(x, y, tintc(rgbOf(HAIR), 0.8 + hash01(x, y, s) * 0.3)); F.vline(Math.round(F.W / 2), 0, F.H - 1, tintc(rgbOf(HAIR), 1.25)); },
+			bottom: (F) => F.fill(tintc(rgbOf(SKINC), 0.8)),
+		} }), 0, 1.78, 0);
+		const body = mkPart(g, 0.52, 0.72, 0.3, hide('player-body', SHIRT, { cell: 5, dark: 0.92, light: 1.06, jitter: 0.03, detail: {
+			front: (F) => {
+				F.rect(4, 0, 4, 1, SKINC);                                      // the neck, above the collar
+				F.hline(1, 3, 8, tintc(rgbOf(SHIRT), 0.8));
+				F.rect(Math.round(F.W / 2) - 1, 4, 1, 3, tintc(rgbOf(SHIRT), 1.12));   // folds in the cloth
+				F.rect(2, 9, 3, 1, tintc(rgbOf(SHIRT), 1.08));
+				F.rect(0, F.H - 2, F.W, 2, tintc(rgbOf(PANTS), 0.9));              // the belt
+			},
+			back: (F) => F.rect(0, F.H - 2, F.W, 2, tintc(rgbOf(PANTS), 0.9)),
+			bottom: (F) => F.fill(tintc(rgbOf(PANTS), 0.8)),
+		} }), 0, 1.14, 0);
+		const armSkin = hide('player-arm', SKINC, { cell: 4, dark: 0.94, light: 1.05, jitter: 0.03, detail: {
+			front: sleeve, back: sleeve, left: sleeve, right: sleeve,
+			top: (F, s) => { for (let y = 0; y < F.H; y++) for (let x = 0; x < F.W; x++) F.px(x, y, tintc(rgbOf(SHIRT), 0.9 + hash01(x, y, s) * 0.14)); },
+			bottom: (F) => F.fill(tintc(rgbOf(SKINC), 0.85)),                       // the hand
+		} });
+		const legSkin = hide('player-leg', PANTS, { cell: 4, dark: 0.9, light: 1.08, jitter: 0.03, detail: Object.assign({ bottom: (F) => F.fill(SHOE) }, SOCK(SHOE, 3)) });
+		const legs = [mkPart(g, 0.24, 0.78, 0.24, legSkin, -0.13, 0.78, 0, true), mkPart(g, 0.24, 0.78, 0.24, legSkin, 0.13, 0.78, 0, true)];
+		const arms = [mkPart(g, 0.2, 0.72, 0.2, armSkin, -0.36, 1.44, 0, true), mkPart(g, 0.2, 0.72, 0.2, armSkin, 0.36, 1.44, 0, true)];
 		this.playerModel = g;
 		this.playerModelParts = { legs, arms, head };
+		this.playerModelMats = [];
+		g.traverse((o) => { if (o.material) this.playerModelMats.push(o.material); });
+		this._pmLightT = 0;
 		this.scene.add(g);
 	}
 
@@ -553,6 +576,15 @@ class Game {
 	}
 
 	mobInteract(mob, held) {
+		// feed an animal its food: it falls in love, and two in love make a baby
+		if (held && mob.def.breed && mob.def.breed.includes(held.id) && !mob.baby && !(mob.loveT > 0) && !(mob.breedCd > 0)) {
+			mob.loveT = 20;                          // in love: it seeks out another in love, and they breed
+			this.consumeHeld();
+			if (this.effects.heartParticles) this.effects.heartParticles(mob.pos.x, mob.pos.y + mob.def.h + 0.3, mob.pos.z);
+			Sfx.play(mob.def.sound || 'pop', 1);
+			this._lastStatsChanged = true;
+			return true;
+		}
 		// villagers trade
 		if (mob.type === 'villager') {
 			if (UI.open !== 'trades') {
@@ -979,6 +1011,8 @@ class Game {
 		this.consumeHeld();
 		this.swing();
 		Sfx.play('place', 1);
+		// a pumpkin set on a T of iron blocks wakes a golem
+		if (def.name === 'pumpkin' && this.tryGolem(t.x, t.y, t.z)) Sfx.play('place', 1);
 	}
 
 	facingFromYaw() {
@@ -1009,6 +1043,26 @@ class Game {
 			}
 		}
 		return false;
+	}
+
+	/** Four blocks of iron in a T with a pumpkin for a head make an iron golem - the pumpkin
+	    goes on last. The blocks are used up, as in Minecraft. */
+	tryGolem(x, y, z) {
+		const w = this.world, iron = blkId('iron_block');
+		if (w.getBlock(x, y - 1, z) !== iron || w.getBlock(x, y - 2, z) !== iron || w.getBlock(x - 1, y - 2, z) !== iron || w.getBlock(x + 1, y - 2, z) !== iron) return false;
+		// Room for the body. The pumpkin's own cell is the only one above the pattern, so this is
+		// nearly always met; it stops the iron being spent on a golem that could not stand up.
+		const boxes = w.getCollisionBoxes(x + 0.05, y - 2, z + 0.05, x + 0.95, y + 0.8, z + 0.95);
+		if (boxes.length !== 3) return false;
+		for (const [dx, dy] of [[0, 0], [0, -1], [0, -2], [-1, -2], [1, -2]]) w.setBlock(x + dx, y + dy, z, 0);
+		const m = this.mobs.spawn('iron_golem', x + 0.5, y - 2 + 0.01, z + 0.5);
+		if (m.dead) return false;
+		m.home = null;
+		this.effects.heartParticles(x + 0.5, y + 0.6, z + 0.5);
+		Sfx.play('golem', 1);
+		UI.toast('The iron rises: a golem is born.');
+		Advancements.flag(this, 'golem');
+		return true;
 	}
 
 	pickBlock() {
@@ -1252,6 +1306,16 @@ class Game {
 					arms[i].rotation.x = i === 0 ? -swing * 0.8 : swing * 0.8;
 				}
 				head.rotation.x = -p.pitch * 0.6;
+				// the model stands in the same light as everything else: darker in the evening, in shade and underground
+				this._pmLightT -= dt;
+				if (this._pmLightT <= 0 && this.playerModelMats) {
+					this._pmLightT = 0.25;
+					const bx = Math.floor(b.pos.x), by = Math.floor(b.pos.y + 1.2), bz = Math.floor(b.pos.z);
+					const sky = this.world.getSky(bx, by, bz) / 15 * Mesher.uniforms().uDay.value;
+					const bl = this.world.getBlockLight(bx, by, bz) / 15;
+					const bright = Math.max(0.2, Math.max(sky, bl));
+					for (const m of this.playerModelMats) m.color.copy(m.userData.base).multiplyScalar(bright);
+				}
 			}
 		}
 		if (this.shakeT > 0) {

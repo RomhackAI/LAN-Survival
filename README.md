@@ -7,9 +7,9 @@ at startup; the voxel world streams in infinite chunks around you.
 It grew out of the old Godot *LAN Survival* project (see git history): same survival spirit,
 now a real first-person voxel game with villages, structures to discover, weather and trading.
 
-![A village in the snowy taiga](docs/screenshot_village.png)
-![Trading with a farmer](docs/screenshot_trading.png)
-![A desert pyramid beside a ruined portal](docs/screenshot_pyramid.png)
+![A village on the plains: cottages and taller houses, porches, gardens, the well - and the iron golem](docs/screenshot_village.png)
+![Trading with the butcher](docs/screenshot_trading.png)
+![A desert pyramid](docs/screenshot_pyramid.png)
 ![The end portal room of a stronghold](docs/screenshot_stronghold.png)
 ![First person view](docs/screenshot_day.png)
 ![Bird's eye view](docs/screenshot_birdseye.png)
@@ -98,6 +98,11 @@ furnace, chest, barrel, doors, trapdoors, ladders, fences, **iron bars**, slabs,
 **pressure plates**, **cobwebs**, carpet, farmland, wheat (4 growth stages), beds, saplings,
 mushrooms, sugar cane, cactus, pumpkins, melons, end portal frames.
 
+Every block is painted at startup, and the patterns are **seamless** - they run from one block
+into the next without a visible seam: mosaic cobblestone and gravel, layered sandstone, planks
+with a wandering grain, bark in ridged strips, mineral **ores as faceted clusters** lit from one
+side, and bevelled blocks of metal. Torches carry their flame up the stick and across the top.
+
 **Mining & building** — hold-to-dig with crack overlay, per-block hardness, tool speed
 classes (pickaxe/axe/shovel/hoe/shears/sword), 5 tool tiers, tool **tier gating**
 (stone and deepslate need a pickaxe, iron needs stone, diamond and gold need iron, obsidian
@@ -129,9 +134,9 @@ lit up; the rest is dim, and recipes that need the 3×3 grid say so. Click one t
 out in the grid; shift-click to craft as many as you can straight into your inventory.
 
 **A gentle start** — new worlds begin at dawn beside a village, with animals nearby. The
-top left of the screen names your current goal; **31 advancements** in three tabs (Getting
+top left of the screen names your current goal; **33 advancements** in three tabs (Getting
 Started, Survival, Exploration) run from *Getting Wood* through *DIAMONDS!* and *The End?*
-to trading, taming a wolf and discovering every structure. Each one arrives with a toast,
+to trading, taming a wolf, breeding animals, raising an iron golem and discovering every structure. Each one arrives with a toast,
 **L** lists them all and marks what is next, and goals picked up out of order (chest loot!)
 never leave a stale hint behind.
 
@@ -153,21 +158,36 @@ that swim in the oceans and drop ink sacs; **cave spiders** in the mineshafts (s
 poisonous, at home in cobwebs) and **pillagers** — grey-coated archers with crossbows
 who guard their outpost and shoot villagers on sight. Passive mobs roam by day; hostiles spawn in
 darkness and **burn at dawn**. Everyone drops loot, takes knockback, flashes red, and
-walks with animated legs.
+walks with animated legs - and everyone is dressed in a **painted skin** (eyes, snouts,
+markings, wool, rust), each face shaded by its direction. So is your own character, in the
+third-person views.
 
-**Villages** — generated in plains, deserts, forests and snowy taiga: 4–8 houses with
-pitched roofs, glass windows, doors and furnished interiors (bed, crafting table, torch,
-profession gear, a loot chest), a central well, a fenced wheat farm with a water channel,
-gravel paths, lamp posts and level terraces, so no door ever opens into a hillside or a
+**Iron golems** patrol the villages. A monster that strays within reach is hurled into the
+air; a player who hurts a villager in a golem's sight is chased off for twenty seconds
+(creative players are left alone). Build one yourself: four blocks of iron in a T, with a
+**pumpkin** on top - the pumpkin goes on last.
+
+Animals can be **bred**: feed two of a kind their favourite food (wheat for cows and sheep,
+carrots, potatoes or beetroot for pigs, seeds for chickens, carrots or berries for rabbits,
+meat for wolves) and they run to each other; a baby is born between them and grows up in
+four minutes. A villager or animal you hit runs *away* from you - and the golems take a dim
+view of villagers being hit.
+
+**Villages** — generated in plains, deserts, forests and snowy taiga: 4–8 houses - low
+cottages and, where there is room, **taller houses with a loft up a ladder** - with pitched
+roofs, glass windows, doors under **porches** and furnished interiors (bed, crafting table,
+torch, profession gear, a loot chest, a chimney above the smith's forge), a central well, a
+fenced wheat farm with a water channel, an **animal pen**, flower beds and bushes, gravel
+paths, lamp posts and level terraces, so no door ever opens into a hillside or a
 dip, and each doorstep continues into its gravel walkway. Each house gets its own ground
 level, so villages step naturally down a slope. **Villagers**
 of four professions (farmer, librarian, blacksmith, butcher) live there, wander around
-their home and flee from monsters — and **trade**: right-click one to sell crops and
+their home and flee from monsters - and from anyone who hits them - and **trade**: right-click one to sell crops and
 goods for emeralds and spend emeralds on bread, tools, armor and books. New worlds
 start beside a village.
 
 ![A villager outside their house](docs/screenshot_village_house.png)
-![Inside a house](docs/screenshot_village_interior.png)
+![Up in the loft of a tall house](docs/screenshot_village_interior.png)
 
 **Structures to discover** — seven more generated structures, each announced the first
 time you walk up to it. Fence posts and iron bars join up into a continuous barrier, so a
@@ -310,8 +330,9 @@ npx wrangler deploy           # → https://lan-s.rhack.workers.dev
 # crafts, smelts, fights, saves & reloads, checks the creative screen and the village
 python3 tools/smoke_test.py
 
-# villages in depth: generation across many regions, every planned block in the world,
-# walkable doorways, paths, lamp posts, villagers of every profession, trading
+# villages in depth: generation across many regions, every planned block in the world, sound
+# vertices for every block shape, a torch drawn with its flame, walkable doorways, paths, lamp
+# posts, lofts, porches and the animal pen, villagers of every profession, trading
 python3 tools/village_test.py [--seed=777]
 
 # the deepslate layer, lava and all seven structures: every block in place, the pyramid's
@@ -325,7 +346,8 @@ python3 tools/structure_test.py [--seed=1]
 # the dawn start, save & reload, every container screen (sorting, bulk transfer, 1-9,
 # double-click, Q, tooltips), and a body that never phases through walls: forced embeds,
 # falling sand, lava, trees, and thousands of frames of random movement in a tunnel and a
-# shaft (about 2 minutes; add --page=websurvival.html to test the single-file build)
+# shaft, and village life: fleeing villagers, the iron golem, building one, breeding, mob skins
+# and block tiles (about 2 minutes; add --page=websurvival.html to test the single-file build)
 python3 tools/playability_test.py [--seed=4242]
 
 # syntax check everything
@@ -337,7 +359,7 @@ for f in js/*.js; do node --check $f; done
 Still on the wish list: touch controls for phones and tablets, potions & brewing,
 enchanting, boats, minecarts, more structures
 (shipwrecks, a woodland mansion, an ancient city with a warden in the deepslate), cats
-and iron golems for the villages, zombie sieges at night — and the big one:
+for the villages, zombie sieges at night — and the big one:
 **browser multiplayer**
 reusing the WebSocket relay, room codes and lobby registry that this repo's
 `tools/website_server.py` and `worker.js`/`lobby.js` already provide.
