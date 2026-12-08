@@ -32,6 +32,8 @@ class Player {
 		this.waypoint = null;      // the marker the player dropped with B
 		this.deathPoint = null;    // where their things were dropped
 		this.peaceT = 0;
+		this.wallHit = false;      // pressed against a wall on the last move
+		this.leaping = false;      // jumped out of a fluid on this frame
 	}
 
 	get pos() { return this.body.pos; }
@@ -117,9 +119,28 @@ class Player {
 		if (b.onLadder && !this.flying) { b.vel.x *= 0.6; b.vel.z *= 0.6; }
 
 		// vertical
+		// In a fluid a jump still jumps, wherever there is something to push against at the
+		// surface: the bottom under your feet in shallow water, or - once you have floated
+		// high enough - a bank you are pressing against that is too high to step onto. Swimming
+		// up alone only bobs you at the surface, so a pool with a rim a block above the water
+		// could not be left at all - and nor could any lava, which did not even allow the step
+		// up onto a level bank.
+		const fluid = b.inWater || b.inLava;
+		const fx = Math.floor(b.pos.x), fz = Math.floor(b.pos.z), feetCell = Math.floor(b.pos.y + 0.2);
+		const above = fluid ? this.world.getBlock(fx, feetCell + 1, fz) : 0;
+		const atSurface = fluid && above !== WATER_ID && above !== LAVA_ID;
+		// a leap lasts until the body is out of the fluid, or falling back into it
+		this.leaping = this.leaping && fluid && b.vel.y > 0;
+		const fromBank = this.wallHit && b.pos.y >= feetCell + 0.6;    // high enough in the surface cell to clear a rim
+		if (!this.flying && fluid && input.space && atSurface && (b.onGround || fromBank)) {
+			b.vel.y = 9.4;
+			this.leaping = true;
+			this.jumpBuffer = 0; this.coyote = 0;
+			this.exhaustion += 0.1;
+		}
 		if (this.flying) {
 			b.vel.y += ((input.space ? 9 : 0) + (input.sneak ? -9 : 0) - b.vel.y) * Math.min(1, 14 * dt);
-		} else if (b.inWater || b.inLava) {
+		} else if (fluid && !this.leaping) {
 			// swimming; lava is thicker, so you sink and rise more slowly in it
 			const drag = b.inLava ? 0.55 : 1;
 			b.vel.y -= 6 * dt * drag;
@@ -127,7 +148,7 @@ class Player {
 			if (input.space) b.vel.y = Math.min(b.vel.y + 24 * dt * drag, 3.2 * drag);
 			b.vel.y *= (1 - 1.6 * dt);
 			this.fallStart = null;
-		} else if (b.onLadder) {
+		} else if (b.onLadder && !this.leaping) {
 			if (input.space) b.vel.y = 2.6;
 			else if (input.sneak) b.vel.y = -2.2;
 			else b.vel.y = Math.max(b.vel.y, -1.6);
@@ -158,7 +179,8 @@ class Player {
 		this.eyeH += (targetEye - this.eyeH) * Math.min(1, dt * 14);
 		// cobwebs hold you: you drop slowly instead of falling, and there is no fall damage
 		if (b.inWeb) { b.vel.x *= 0.12; b.vel.z *= 0.12; if (b.vel.y < -0.4) b.vel.y = -0.4; this.fallStart = null; }
-		b.move(dt);
+		const hit = b.move(dt);
+		this.wallHit = !!(hit.x || hit.z);
 		if (b.stepUp) this.stepSmooth = Math.min(0.6, (this.stepSmooth || 0) + b.stepUp);
 		if (sneakSave && !this.groundBelow()) {
 			// undo horizontal movement that would walk off an edge
@@ -359,13 +381,23 @@ class Player {
 	}
 
 	respawn() {
+		// Everything the death left behind is left behind: a player who died in lava came back
+		// still on fire (the flames only tick while you live, so they waited on the death screen),
+		// and a fall begun before death was charged on landing after it.
 		this.dead = false;
 		this.hp = this.maxHp;
 		this.hunger = 20; this.saturation = 5;
 		this.air = this.maxAir;
 		this.effects = { regen: 0, poison: 0, hunger: 0 };
+		this.fireT = 0; this.lavaT = 0; this.burnTick = 0;
+		this.fallStart = null;
+		this.suffocateTimer = 0; this.touchTimer = 0; this.drownTimer = 0;
+		this.poisonTimer = 0; this.poisonTimer2 = 0;
+		this.jumpBuffer = 0; this.coyote = 0;
+		this.wallHit = false; this.leaping = false;
 		this.body.pos.x = this.spawn.x; this.body.pos.y = this.spawn.y; this.body.pos.z = this.spawn.z;
 		this.body.vel = { x: 0, y: 0, z: 0 };
+		this.body.onGround = false;
 		this.changed = true;
 	}
 

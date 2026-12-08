@@ -2,8 +2,8 @@
 """Playability integration test: controls (auto-step, jump buffer, coyote time, sprint,
 hold-to-place), the recipe book, advancements and goals, compass / waypoints / the death
 marker, difficulty levels, the help screen, the dawn start, bodies never phasing, village
-life (fleeing villagers, the iron golem, breeding, mob skins and block tiles) and the frame
-budget.
+life (fleeing villagers, the iron golem, breeding, mob skins and block tiles), getting out
+of water and lava, a respawn that leaves the death behind, and the frame budget.
 
 Usage: python3 tools/playability_test.py [--seed=4242] [--page=websurvival.html]
 Needs selenium + Firefox + geckodriver (same as smoke_test.py).
@@ -1150,6 +1150,121 @@ def main():
                   f"{t['checked']} tiles" + (f"; unpainted {t['unpainted']}, flat {t['flat']}" if t["unpainted"] or t["flat"] else ""))
         else:
             check("village life: the probe ran", False, res)
+
+        # ================================================================== fluids and respawn
+        # Nothing could climb out of lava at all - the step up onto a bank was not allowed from
+        # it - nor out of any pool whose rim stood a block above the surface; and the flames you
+        # died in were still burning when you respawned, because the death screen froze them.
+        res = d.execute_async_script(r"""
+            const done = arguments[arguments.length - 1];
+            (async () => {
+              try {
+                const g = game, w = g.world, p = g.player, out = {};
+                const x0 = Math.floor(p.pos.x) + 40, z0 = Math.floor(p.pos.z) + 30;   // inside the streamed chunks
+                for (let cx = -1; cx <= 1; cx++) for (let cz = -1; cz <= 1; cz++) w.ensureChunk((x0 >> 4) + cx, (z0 >> 4) + cz);
+                if (!w.readyAround(x0 + 0.5, z0 + 0.5)) return done({ error: 'arena chunks not ready' });
+                UI.close(); g.state = 'playing'; g.mobs.spawnTimer = 1e9;
+                const set = (x, y, z, id) => w.setBlock(x0 + x, y, z0 + z, id, { save: false, noNeighbor: true });
+                const stone = blkId('stone');
+                // a stone table with open air over it; the pools are cut into it, their top fluid cell is y = 60
+                // and a level bank's top is y = 61
+                for (let x = -14; x <= 14; x++) for (let z = -14; z <= 14; z++) for (let y = 54; y <= 74; y++) set(x, y, z, y <= 60 ? stone : 0);
+                const run = (n, until) => { let i = 0; for (; i < n && !(until && until()); i++) g._loop(1 / 60); return i; };
+                const release = () => { for (const k of Object.keys(g.keys)) g.keys[k] = false; };
+                const dive = (x, z, y) => {
+                    release();
+                    p.setGameMode('creative'); p.flying = false; p.dead = false; p.fireT = 0; p.yaw = 0; p.pitch = 0; p.fallStart = null;
+                    p.body.pos = { x, y, z }; p.body.vel = { x: 0, y: 0, z: 0 };
+                    run(6);                                                     // let the body settle, so "on ground" is known
+                };
+                // A pool [x0, x1, z0, z1, fluid, depth, rim]. With push = true, forward and jump are held together;
+                // with 'late', forward is held and jump only from the moment the wall is reached; with false,
+                // jump alone. Returns the seconds until the player stands on the bank, or 'never'.
+                const pool = ([ax, bx, az, bz, fluid, depth, rim], push) => {
+                    for (let x = ax; x <= bx; x++) for (let z = az; z <= bz; z++) for (let y = 60; y > 60 - depth; y--) set(x, y, z, blkId(fluid));
+                    for (let r = 0; r < rim; r++) for (let x = ax - 1; x <= bx + 1; x++) for (let z = az - 1; z <= bz + 1; z++) if (x === ax - 1 || x === bx + 1 || z === az - 1 || z === bz + 1) set(x, 61 + r, z, stone);
+                    const top = 61 + rim;
+                    dive(x0 + (ax + bx + 1) / 2, z0 + (az + bz + 1) / 2, 61 - depth + 0.01);
+                    g.keys.KeyW = !!push; g.keys.Space = push !== 'late';
+                    let wait = push === 'late' ? 100 : 0;
+                    const frames = run(600, () => {
+                        if (wait > 0 && --wait === 0) g.keys.Space = true;
+                        return p.body.pos.y >= top - 0.01 && !p.body.inWater && !p.body.inLava && p.body.onGround;
+                    });
+                    release();
+                    return frames >= 600 ? 'never' : +(frames / 60).toFixed(2);
+                };
+                out.deepWater = pool([-12, -8, -12, -8, 'water', 2, 0], true);
+                out.shallowWater = pool([-5, -1, -12, -8, 'water', 1, 0], true);
+                out.waterRim = pool([2, 6, -12, -8, 'water', 2, 1], true);
+                out.waterLateJump = pool([-12, -8, -12, -8, 'water', 2, 0], 'late');
+                out.deepLava = pool([-12, -8, 2, 6, 'lava', 2, 0], true);
+                out.shallowLava = pool([-5, -1, 2, 6, 'lava', 1, 0], true);
+                out.lavaRim = pool([2, 6, 2, 6, 'lava', 2, 1], true);
+                out.waterNoPush = pool([9, 13, -12, -8, 'water', 2, 0], false);
+
+                // a jump from the middle of a shallow pool, with no bank in reach, is a jump
+                const jumpFrom = (fluid) => {
+                    for (let x = 9; x <= 13; x++) for (let z = 2; z <= 6; z++) set(x, 60, z, blkId(fluid));
+                    dive(x0 + 11.5, z0 + 4.5, 60.01);
+                    const grounded = p.body.onGround, y0 = p.body.pos.y;
+                    g.keys.Space = true;
+                    let peak = y0;
+                    for (let i = 0; i < 120; i++) { g._loop(1 / 60); peak = Math.max(peak, p.body.pos.y); }
+                    release();
+                    return { grounded, rise: +(peak - y0).toFixed(2) };
+                };
+                out.jumpWater = jumpFrom('water');
+                out.jumpLava = jumpFrom('lava');
+                // ... and swimming up still works where there is nothing to push against
+                for (let x = 9; x <= 13; x++) for (let z = -12; z <= -8; z++) for (let y = 60; y > 58; y--) set(x, y, z, blkId('water'));
+                dive(x0 + 11.5, z0 - 10.5, 59.01);
+                g.keys.Space = true;
+                run(150);
+                release();
+                out.swamUp = +(p.body.pos.y - 59.01).toFixed(2);
+
+                // a death in lava is left behind on the respawn
+                for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) set(x, 61, z, blkId('lava'));
+                const spawn0 = { ...p.spawn };
+                p.spawn = { x: x0 + 12.5, y: 61.01, z: z0 + 12.5 };            // dry stone, well away from it
+                release();
+                p.setGameMode('survival'); p.dead = false; g._deathHandled = false; p.hp = 20; p.hunger = 20; p.fireT = 0; p.fallStart = null;
+                p.body.pos = { x: x0 + 0.5, y: 61.05, z: z0 + 0.5 }; p.body.vel = { x: 0, y: 0, z: 0 };
+                out.diedAfter = +(run(600, () => p.dead) / 60).toFixed(2);
+                out.fireOnDeathScreen = +p.fireT.toFixed(2);
+                g.respawnPlayer();
+                run(5);
+                out.afterRespawn = { fire: p.fireT, hp: p.hp, overlay: document.getElementById('fireOverlay').classList.contains('on'), y: +(p.body.pos.y - 61).toFixed(3) };
+                const hp0 = p.hp;
+                run(300);
+                out.hpFiveSecondsLater = p.hp - hp0;
+                p.spawn = spawn0;
+
+                // tidy up: back on their feet where the world began
+                release();
+                p.setGameMode('survival'); p.dead = false; g._deathHandled = false; p.hp = 20; p.hunger = 20; p.fireT = 0;
+                p.body.pos = { x: spawn0.x, y: spawn0.y, z: spawn0.z }; p.body.vel = { x: 0, y: 0, z: 0 };
+                done(out);
+              } catch (e) { done({ error: String(e) + ' @ ' + (e.stack || '').split('\n').slice(0, 3).join(' | ') }); }
+            })();
+        """)
+        if ran(res):
+            for key, label in (("deepWater", "deep water"), ("shallowWater", "shallow water"), ("waterRim", "water behind a rim a block above the surface"),
+                               ("deepLava", "deep lava"), ("shallowLava", "shallow lava"), ("lavaRim", "lava behind a rim a block above the surface")):
+                check(f"fluids: pushing at the bank with jump held, you climb out of {label} in a few seconds", isinstance(res[key], float) and res[key] <= 4, f"{res[key]} s")
+            check("fluids: jump pressed only at the wall still gets you out of deep water", isinstance(res["waterLateJump"], float) and res["waterLateJump"] <= 5, f"{res['waterLateJump']} s")
+            check("fluids: jump alone does not lift you out - there has to be something to push against", res["waterNoPush"] == 'never', res["waterNoPush"])
+            for key, fluid in (("jumpWater", "water"), ("jumpLava", "lava")):
+                j = res[key]
+                check(f"fluids: from shallow {fluid}, a jump with no bank in reach is a jump", j["grounded"] and j["rise"] >= 1.2, j)
+            check("fluids: you still swim up through deep water", res["swamUp"] >= 1.0, f"rose {res['swamUp']} m")
+            a = res["afterRespawn"]
+            check("respawn: a death in lava stays behind - no flames, full health, fire overlay off",
+                  res["diedAfter"] < 10 and res["fireOnDeathScreen"] > 0 and a["fire"] == 0 and a["hp"] == 20 and not a["overlay"] and abs(a["y"]) < 0.1, a)
+            check("respawn: nothing burns or hurts you in the seconds after", res["hpFiveSecondsLater"] == 0, f"lost {-res['hpFiveSecondsLater']} hp")
+        else:
+            check("fluids and respawn: the probe ran", False, res)
 
         # ================================================================== performance
         res = js(r"""

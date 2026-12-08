@@ -47,7 +47,7 @@ it later in the pause menu.
 |---|---|
 | **W A S D** | Move |
 | **Mouse** | Look (click the game to capture the pointer) |
-| **Space** | Jump / swim up (double-tap: toggle fly in creative) — a press just before landing or just after an edge still counts |
+| **Space** | Jump / swim up (double-tap: toggle fly in creative) — a press just before landing or just after an edge still counts. In water or lava a jump still jumps: stand in the shallows, or push against the bank at the surface and you leap out — over ice, a raised rim or a pool of lava |
 | **Shift** | Sneak (won't fall off edges) / fly down |
 | **R** or **W W** | Sprint (hold R, or double-tap W) |
 | **Left mouse** | Dig (hold) / attack |
@@ -221,8 +221,9 @@ fence line keeps animals in and the outposts' cages keep their captive:
 **Survival** — hearts, hunger + saturation, air bubbles, regen when fed, starvation,
 fall damage, drowning, suffocation, cactus, campfire & magma damage, **lava** (it sets you
 on fire, and you keep burning until you reach water), cobwebs that hold you, food
-poisoning, poison & regen effects, death screen with item dropping and respawn, beds set
-your spawn and skip the night (if no monsters are near).
+poisoning, poison & regen effects, death screen with item dropping and a respawn that
+leaves the fire and the fall behind, beds set your spawn and skip the night (if no monsters
+are near).
 
 **Difficulty** — *Peaceful* (no monsters at all, wounds close and hunger refills on their
 own), *Easy* (fewer, weaker monsters; starving can never take you below five hearts),
@@ -346,8 +347,9 @@ python3 tools/structure_test.py [--seed=1]
 # the dawn start, save & reload, every container screen (sorting, bulk transfer, 1-9,
 # double-click, Q, tooltips), and a body that never phases through walls: forced embeds,
 # falling sand, lava, trees, and thousands of frames of random movement in a tunnel and a
-# shaft, and village life: fleeing villagers, the iron golem, building one, breeding, mob skins
-# and block tiles (about 2 minutes; add --page=websurvival.html to test the single-file build)
+# shaft, village life: fleeing villagers, the iron golem, building one, breeding, mob skins
+# and block tiles, and getting out of water and lava with a respawn that leaves the death
+# behind (about 2 minutes; add --page=websurvival.html to test the single-file build)
 python3 tools/playability_test.py [--seed=4242]
 
 # syntax check everything

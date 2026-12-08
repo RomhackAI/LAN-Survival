@@ -80,8 +80,9 @@ class VoxelBody {
 			// b = [x0, y0, z0, x1, y1, z1]
 			if (bb.x1 <= b[0] || bb.x0 >= b[3] || bb.y1 <= b[1] || bb.y0 >= b[4] || bb.z1 <= b[2] || bb.z0 >= b[5]) continue;
 			// walking into something low (a slab, a stair, a bed): step up onto it instead
-			// of stopping - but only from the ground, water or a ladder, with room above
-			if (axis !== 'y' && this.stepHeight > 0 && (this.onGround || this.inWater || this.onLadder)) {
+			// of stopping - but only from the ground, a fluid or a ladder, with room above.
+			// (Lava was left out of this once, so nothing could climb out of a lava pool.)
+			if (axis !== 'y' && this.stepHeight > 0 && (this.onGround || this.inWater || this.inLava || this.onLadder)) {
 				const rise = b[4] - this.pos.y;
 				if (rise > 0 && rise <= this.stepHeight) {
 					const y0 = b[4] + 0.001, top = y0 + this.h;
