@@ -15,7 +15,8 @@ import threading
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PORT = 8912
+# Several runs can share the machine (one agent per suite, say): each takes its own port.
+PORT = int(os.environ.get('WS_TEST_PORT', '8912'))
 
 try:
     from selenium import webdriver
