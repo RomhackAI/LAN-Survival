@@ -31,6 +31,8 @@ const UI = {
 			tooltip: $('tooltip'), cursorItem: $('cursorItem'), crosshair: $('crosshair'),
 			sleepFade: $('sleepFade'), titleWorlds: $('titleWorlds'),
 			adv: $('advScreen'), help: $('helpScreen'),
+			minimapFrame: $('minimapFrame'), loadPct: $('loadPct'), loadIcon: $('loadIcon'),
+			signPreview: $('signPreview'), signCount: $('signCount'),
 		};
 		this._settings = this.loadSettings();
 		this.buildHotbar();
@@ -39,6 +41,61 @@ const UI = {
 		this.bindPause();
 		this.bindSettings();
 		this.bindGlobal();
+		this.bindSign();
+		this.decorate();
+	},
+
+	/** The parts of the look that are drawn once by code: the wordmark, the death title, the
+	    loading icon, and the compass strip (whose bearings and markers live in gameplay.js). */
+	decorate() {
+		this.paintLogo();
+		this.paintDeathTitle();
+		if (this.els.loadIcon) this.els.loadIcon.src = itemIconURL('grass') || itemIconURL('iron_pickaxe') || '';
+		// things from the game float round the wordmark, each with the icon the game paints for it
+		document.querySelectorAll('#titleScreen .titleFloaters img').forEach((img, i) => {
+			const url = itemIconURL(['grass', 'torch', 'crafting_table', 'iron_pickaxe', 'diamond', 'apple'][i]);
+			if (url) img.src = url; else img.style.display = 'none';
+		});
+		// the wordmark takes the pixel size that fits the window
+		window.addEventListener('resize', () => { clearTimeout(this._logoT); this._logoT = setTimeout(() => { this.paintLogo(); this.paintDeathTitle(); }, 120); });
+		// gameplay.js works out the bearings, the coordinates and the markers, then draws its own
+		// strip; the strip is repainted here in the interface's style straight afterwards
+		const bearings = this.updateCompass;
+		this.updateCompass = function (game) { bearings.call(this, game); if (UI.settings.compass) UI.paintCompass(game); };
+	},
+
+	/** The title's wordmark: "WEB" in brass over "SURVIVAL" in stone with grass on its head. */
+	paintLogo() {
+		const cv = document.getElementById('logoCanvas');
+		if (!cv) return;
+		// 54 cells wide and 7 tall at size S: as large as leaves room for the panel under it (up to 10,
+		// or 15 on a big display, where the HUD grows too)
+		const cap = window.innerWidth >= 1500 ? 15 : 10;
+		const S = Math.max(4, Math.min(cap, Math.floor(Math.min(window.innerWidth * 0.9 / 56, (window.innerHeight - 470) / 13.5))));
+		const s1 = Math.max(3, Math.round(S * 0.62));
+		const a = pixelTextSize('WEB', s1), b = pixelTextSize('SURVIVAL', S);
+		const W = Math.max(a.w, b.w), H = a.h + Math.round(S * 0.8) + b.h;
+		cv.width = W; cv.height = H;
+		cv.style.width = W + 'px'; cv.style.height = H + 'px';
+		const c = cv.getContext('2d');
+		c.clearRect(0, 0, W, H);
+		const brass = ['#ffeab0', '#fad774', '#f2c14e', '#e9b03a', '#de9d2c', '#d18c22', '#c27c18'];
+		const stone = ['#fffaf0', '#f6eedb', '#ece1c8', '#e0d3b6', '#d2c3a3', '#c2b291', '#ad9c7c'];
+		drawPixelText(c, 'WEB', s1, 0, 0, { face: brass, side: '#6a4308', line: '#1b1206' });
+		drawPixelText(c, 'SURVIVAL', S, 0, a.h + Math.round(S * 0.8), { face: stone, side: '#6b6050', line: '#17120c', grass: ['#9be266', '#62bb3a'] });
+	},
+
+	/** "YOU DIED!" in red pixel letters on the death screen. */
+	paintDeathTitle() {
+		const cv = document.getElementById('deathTitle');
+		if (!cv) return;
+		const S = window.innerWidth >= 2100 ? 12 : window.innerWidth >= 1500 ? 9 : 6;   // it grows with the HUD
+		const size = pixelTextSize('YOU DIED!', S);
+		cv.width = size.w; cv.height = size.h;
+		cv.style.width = size.w + 'px'; cv.style.height = size.h + 'px';
+		const c = cv.getContext('2d');
+		c.clearRect(0, 0, size.w, size.h);
+		drawPixelText(c, 'YOU DIED!', S, 0, 0, { face: ['#ffb0a0', '#ff8a74', '#f4654c', '#e24a34', '#cc3a26', '#b32e1e', '#982417'], side: '#4a0e08', line: '#170604' });
 	},
 
 	/* ================================================================ settings */
@@ -88,6 +145,8 @@ const UI = {
 		this._hungerImgs = mkRow(this.els.hunger, 10);
 		this._armorImgs = mkRow(this.els.armorRow, 10);
 		this._airImgs = mkRow(this.els.airRow, 10);
+		// the armour points have one icon for every point (it was never given to them: the row stayed blank)
+		for (const img of this._armorImgs) img.src = ICONS.armor;
 	},
 
 	updateHUD(player) {
@@ -200,17 +259,24 @@ const UI = {
 		const box = this.els.titleWorlds;
 		box.innerHTML = '';
 		if (list.length === 0) {
-			box.innerHTML = '<div class="dim">No saved worlds yet - create one below!</div>';
+			const ghost = (id) => itemIconURL(id) || '';
+			box.innerHTML = `<div class="emptyState"><span class="ghosts"><img src="${ghost('grass')}" alt=""><img src="${ghost('crafting_table')}" alt=""><img src="${ghost('torch')}" alt=""></span><b>No saved worlds yet</b><span class="dim">Your worlds are kept in this browser. Create the first one beside this list.</span></div>`;
 			return;
 		}
 		for (const w of list) {
 			const row = document.createElement('div');
 			row.className = 'worldRow';
+			// a block for each kind of world: grass for survival, a diamond block for creative
+			const icon = document.createElement('span');
+			icon.className = 'worldIcon';
+			icon.innerHTML = `<img src="${itemIconURL(w.mode === 'creative' ? 'diamond_block' : 'grass') || ''}" alt="">`;
 			const info = document.createElement('div');
 			info.className = 'worldInfo';
 			const when = w.playedAt ? new Date(w.playedAt).toLocaleString() : '?';
 			const pos = w.playerPos ? `${Math.floor(w.playerPos.x)}, ${Math.floor(w.playerPos.y)}, ${Math.floor(w.playerPos.z)}` : '?';
-			info.innerHTML = `<b>${escapeHtml(w.name)}</b><span class="dim">${w.mode} · ${DIFFICULTY[w.difficulty || 'normal'].label} | seed ${w.seed} | ${when}<br>at ${pos}</span>`;
+			const diff = w.difficulty || 'normal';
+			// the same three facts on two lines: what kind of world and its seed, then when it was last played and where
+			info.innerHTML = `<b>${escapeHtml(w.name)}</b><span class="dim">${escapeHtml(w.mode)} · <span class="diff ${escapeHtml(diff.toLowerCase())}">${DIFFICULTY[diff].label}</span> | seed ${w.seed}<br>${when} | at ${pos}</span>`;
 			const play = document.createElement('button');
 			play.textContent = 'Play';
 			play.onclick = async () => {
@@ -219,9 +285,10 @@ const UI = {
 			};
 			const del = document.createElement('button');
 			del.textContent = '✕';
+			del.title = 'Delete this world';
 			del.className = 'danger';
 			del.onclick = async () => { await SaveDB.deleteWorld(w.name); this.refreshWorlds(); };
-			row.append(info, play, del);
+			row.append(icon, info, play, del);
 			box.appendChild(row);
 		}
 	},
@@ -242,11 +309,18 @@ const UI = {
 		const bindRange = (id, key, fmt, cb) => {
 			const el = document.getElementById(id);
 			const out = document.getElementById(id + 'Val');
+			// the groove is brass up to the knob: the knob's place goes into a CSS variable
+			const paint = () => {
+				const min = parseFloat(el.min), max = parseFloat(el.max);
+				el.style.setProperty('--p', (((el.value - min) / (max - min || 1)) * 100).toFixed(1) + '%');
+			};
 			el.value = s[key];
 			out.textContent = fmt(s[key]);
+			paint();
 			el.oninput = () => {
 				s[key] = parseFloat(el.value);
 				out.textContent = fmt(s[key]);
+				paint();
 				this.saveSettings();
 				if (cb) cb(s[key]);
 			};
@@ -335,13 +409,19 @@ const UI = {
 			self.dragEnd();
 		});
 		document.addEventListener('mousemove', (e) => {
-			if (this.cursor) {
-				this.els.cursorItem.style.left = (e.clientX - 20) + 'px';
-				this.els.cursorItem.style.top = (e.clientY - 20) + 'px';
-			}
 			this._tipX = e.clientX; this._tipY = e.clientY;
+			if (this.cursor) this.placeCursor();
 			if (this.open && (this._tooltipStack || this._bookTip)) this.placeTooltip();
 		});
+	},
+
+	/** The stack on the cursor rides the middle of the pointer. It is moved by a transform, so
+	    following the mouse lays nothing out; a stack picked up shows at once where the pointer is. */
+	placeCursor() {
+		const el = this.els.cursorItem;
+		if (this._tipX === undefined) return;
+		const half = el.offsetWidth / 2 || 20;
+		el.style.transform = 'translate(' + (this._tipX - half) + 'px, ' + (this._tipY - half) + 'px)';
 	},
 
 	renderCursor() {
@@ -358,6 +438,7 @@ const UI = {
 				c.textContent = this.cursor.count;
 				el.appendChild(c);
 			}
+			this.placeCursor();
 		} else el.style.display = 'none';
 	},
 
@@ -468,6 +549,14 @@ const UI = {
 		b.onclick = (e) => { e.preventDefault(); onClick(); };
 		b.onmousedown = (e) => e.preventDefault();
 		return b;
+	},
+
+	/** A small caption under a single slot (what the furnace's three sockets are for). */
+	mkLabel(text) {
+		const el = document.createElement('div');
+		el.className = 'slotLabel';
+		el.textContent = text;
+		return el;
 	},
 
 	/** The key hints under a screen: one unbreakable unit per hint, wrapping as a whole. */
@@ -801,7 +890,8 @@ const UI = {
 				UI.buildCreativeScreen(player);
 				UI.show('creative');
 			};
-			wrap.appendChild(crBtn);
+			// a place in the header, before the recipe book's own button
+			head.appendChild(crBtn);
 		}
 		// top row: the armour, and the crafting grid leading to its result
 		const top = document.createElement('div');
@@ -948,20 +1038,26 @@ const UI = {
 		const col = document.createElement('div');
 		col.className = 'furnaceCol';
 		col.appendChild(this.mkSlot(() => ent.input, (s) => { ent.input = s; }, { quickMove: backToInv, label: 'Input: what is to be smelted' }));
+		col.appendChild(this.mkLabel('Input'));
 		const flame = document.createElement('div');
 		flame.className = 'flameBar';
 		flame.innerHTML = '<div class="flameFill"></div>';
 		col.appendChild(flame);
 		col.appendChild(this.mkSlot(() => ent.fuel, (s) => { ent.fuel = s; }, { filter: (s) => fuelOf(s.id) > 0, quickMove: backToInv, label: 'Fuel: coal, planks, wood, a lava bucket...' }));
+		col.appendChild(this.mkLabel('Fuel'));
 		const mid = document.createElement('div');
 		mid.className = 'furnaceMid';
 		const arrow = document.createElement('div');
 		arrow.className = 'progressArrow';
 		arrow.innerHTML = '<div class="progressFill"></div>';
 		mid.appendChild(arrow);
+		const out = document.createElement('div');
+		out.className = 'furnaceCol result';
+		out.appendChild(this.mkSlot(() => ent.output, (s) => { ent.output = s; }, { output: true, label: 'Result', quickAll: () => { if (ent.output) { player.inv.addStack(ent.output); ent.output = null; } } }));
+		out.appendChild(this.mkLabel('Result'));
 		const row = document.createElement('div');
 		row.className = 'furnaceRow';
-		row.append(col, mid, this.mkSlot(() => ent.output, (s) => { ent.output = s; }, { output: true, label: 'Result', quickAll: () => { if (ent.output) { player.inv.addStack(ent.output); ent.output = null; } } }));
+		row.append(col, mid, out);
 		wrap.appendChild(this.mkTray('Smelting', row));
 		wrap.appendChild(this.invTray(player, { main: furnaceMove(0), hot: furnaceMove(9) }));
 		panel.appendChild(wrap);
@@ -1048,10 +1144,13 @@ const UI = {
 			count.textContent = `${used} / ${n} used`;
 		};
 		this._countRefresh();
-		panel.appendChild(this.mkHead(isDouble ? 'Large Chest' : 'Chest', count,
+		panel.appendChild(this.mkHead(isDouble ? 'Large Chest' : 'Chest',
 			this.mkTool('Take all', takeAll, 'Move everything from the chest into the inventory'),
 			this.mkTool('Store all', storeAll, 'Move the inventory into the chest (the hotbar stays)'),
 			this.mkTool('Sort', () => this.sortRanges(parts.map((p) => [p.items, 0, 27])), 'Stack up and sort the chest')));
+		// how full the chest is sits on the tray that holds it
+		const caption = document.createDocumentFragment();
+		caption.append('Contents', count);
 		const wrap = document.createElement('div');
 		wrap.className = 'invLayout';
 		const chestGrid = document.createElement('div');
@@ -1065,7 +1164,7 @@ const UI = {
 				{ quickMove: (stack, clear) => { if (player.inv.addStack(stack) === 0) clear(); } }
 			));
 		}
-		wrap.appendChild(this.mkTray(null, chestGrid));
+		wrap.appendChild(this.mkTray(caption, chestGrid));
 		wrap.appendChild(this.invTray(player, { main: toChest, hot: toChest }));
 		panel.appendChild(wrap);
 		panel.appendChild(this.mkFoot(this.CONTAINER_HINTS.concat([['Shift-click', 'chest ↔ inventory']])));
@@ -1125,7 +1224,8 @@ const UI = {
 			const idx = i;
 			hb.appendChild(this.mkSlot(() => player.inv.get(idx), (s) => player.inv.set(idx, s), {}));
 		}
-		panel.appendChild(hb);
+		// the player's things in a labelled tray, as on the other container screens
+		panel.appendChild(this.mkTray('Inventory', main, hb));
 		this.fillCreativeGrid(player);
 	},
 
@@ -1180,6 +1280,29 @@ const UI = {
 		};
 		const cancel = document.getElementById('signCancel');
 		cancel.onclick = () => this.close();
+		this.updateSignPreview();
+	},
+
+	/** The sign screen shows the text as the sign in the world will carry it (the game wraps a
+	    sign at about fourteen characters to a line, four lines) and counts the characters. */
+	bindSign() {
+		const ta = document.getElementById('signText');
+		if (!ta) return;
+		ta.addEventListener('input', () => this.updateSignPreview());
+	},
+
+	updateSignPreview() {
+		const ta = document.getElementById('signText');
+		const lines = this.els.signPreview ? this.els.signPreview.querySelectorAll('i') : [];
+		const out = [];
+		let line = '';
+		for (const word of (ta.value || '').split(' ')) {
+			if ((line + ' ' + word).trim().length > 14) { out.push(line.trim()); line = word; }
+			else line += ' ' + word;
+		}
+		if (line.trim()) out.push(line.trim());
+		lines.forEach((el, i) => { el.textContent = out[i] || ''; });
+		if (this.els.signCount) this.els.signCount.textContent = (ta.value || '').length + ' / 120';
 	},
 
 	/* ================================================================ trading */
@@ -1200,6 +1323,11 @@ const UI = {
 		hint.className = 'dim small tradeHint';
 		hint.textContent = 'Sell crops and goods for emeralds, spend emeralds on their wares.';
 		panel.appendChild(hint);
+		// what each side of an offer is
+		const head = document.createElement('div');
+		head.className = 'tradeHead';
+		head.innerHTML = '<span>You give</span><span>You get</span>';
+		panel.appendChild(head);
 		const list = document.createElement('div');
 		list.className = 'tradeList';
 		list.id = 'tradeList';
@@ -1280,6 +1408,8 @@ const UI = {
 		// the recipe book's "can make it" highlighting follows the inventory
 		if (this.open === 'inv' || this.open === 'table') this.renderRecipeEntries();
 		if (this._countRefresh) this._countRefresh();
+		// rebuilding the book hides the shared tooltip; the slot still under the mouse keeps its own
+		if (this._hoverSlot && this._hoverSlot.isConnected && !this._bookTip) this.showTooltip(this._hoverSlot._get(), this._hoverSlot._opts.label);
 	},
 
 	debugText(txt) { this.els.debug.innerHTML = txt; },
@@ -1293,8 +1423,13 @@ const UI = {
 		this.minimapVisible = !this.minimapVisible;
 		const el = document.getElementById('minimap');
 		el.style.display = this.minimapVisible ? 'block' : 'none';
+		// its frame, with the brass corner marks, follows
+		if (this.els.minimapFrame) this.els.minimapFrame.style.display = this.minimapVisible ? 'block' : 'none';
 	},
 
+	/** The land round the player, two pixels to a block: biome colours, high ground lighter, slopes
+	    that face the north-west lit, the chunk grid, and the player's arrow with the way they look.
+	    gameplay.js draws the markers (home, a waypoint, the last death) on top. */
 	updateMinimap(game) {
 		if (!this.minimapVisible) return;
 		const el = document.getElementById('minimap');
@@ -1303,51 +1438,144 @@ const UI = {
 		const p = game.player.pos;
 		const gen = game.world.gen;
 		const R = 55;   // blocks visible from center
+		// one height sample per 2x2 pixels, and one more row and column for the light
+		const nx = w / 2 + 1, nz = h / 2 + 1;
+		const hs = this._mapHeights && this._mapHeights.length === nx * nz ? this._mapHeights : (this._mapHeights = new Float32Array(nx * nz));
+		for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+			hs[j * nx + i] = gen.heightAt(Math.floor(p.x + (i * 2 - w / 2) / (w / 2) * R), Math.floor(p.z + (j * 2 - h / 2) / (h / 2) * R));
+		}
 		const img = ctx.createImageData(w, h);
 		const data = img.data;
 		for (let py = 0; py < h; py += 2) {
+			const j = py / 2;
 			for (let px = 0; px < w; px += 2) {
+				const i = px / 2;
 				const bx = Math.floor(p.x + (px - w / 2) / (w / 2) * R);
 				const bz = Math.floor(p.z + (py - h / 2) / (h / 2) * R);
-				const hgt = gen.heightAt(bx, bz);
+				const hgt = hs[j * nx + i];
 				const biome = gen.biomeAt(bx, bz);
-				let r, g, b;
+				let r, g, b, lit = 1;
 				if (hgt < SEA) {   // water, darker with depth
 					const d = Math.min(1, (SEA - hgt) / 10);
-					r = 40 - 20 * d; g = 90 - 45 * d; b = 180 - 80 * d;
-				} else if (biome === 'desert' || biome === 'beach') { r = 218; g = 203; b = 150; }
-				else if (biome === 'snowy' || (biome === 'mountains' && hgt > 54)) { r = 235; g = 240; b = 246; }
-				else if (biome === 'mountains' && hgt > 48) { r = 130; g = 130; b = 132; }
-				else if (biome === 'ocean') { r = 100; g = 110; b = 90; }
-				else { r = 96; g = 158; b = 60; }   // grass
-				// height shading
-				const sh = 0.75 + Math.min(1, hgt / 48) * 0.35;
-				r = Math.min(255, r * sh); g = Math.min(255, g * sh); b = Math.min(255, b * sh);
+					r = 44 - 20 * d; g = 108 - 54 * d; b = 200 - 84 * d;
+				} else {
+					if (biome === 'desert' || biome === 'beach') { r = 226; g = 210; b = 150; }
+					else if (biome === 'snowy' || (biome === 'mountains' && hgt > 54)) { r = 238; g = 243; b = 248; }
+					else if (biome === 'mountains' && hgt > 48) { r = 140; g = 140; b = 143; }
+					else if (biome === 'ocean') { r = 108; g = 118; b = 94; }
+					else { r = 100; g = 166; b = 66; }   // grass
+					// higher ground is lighter; a slope that faces the north-west catches the light
+					// (the samples at the rim stand in for the ones beyond them)
+					const slope = hs[Math.max(0, j - 1) * nx + i] + hs[j * nx + Math.max(0, i - 1)] - hs[Math.min(nz - 1, j + 1) * nx + i] - hs[j * nx + Math.min(nx - 1, i + 1)];
+					lit = 0.75 + Math.min(1, hgt / 48) * 0.35 + Math.max(-0.22, Math.min(0.22, slope * 0.035));
+					// the chunk grid, every sixteen blocks
+					if (bx % 16 === 0 || bz % 16 === 0) lit *= 0.88;
+				}
+				r = Math.min(255, r * lit); g = Math.min(255, g * lit); b = Math.min(255, b * lit);
 				// fill the 2x2 pixel block
 				for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
-					const i = ((py + dy) * w + (px + dx)) * 4;
-					data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 235;
+					const k = ((py + dy) * w + px + dx) * 4;
+					data[k] = r; data[k + 1] = g; data[k + 2] = b; data[k + 3] = 255;
 				}
 			}
 		}
 		ctx.putImageData(img, 0, 0);
-		// player arrow
+		// where the player looks, and the player
 		ctx.save();
 		ctx.translate(w / 2, h / 2);
 		ctx.rotate(-game.player.yaw);
-		ctx.fillStyle = '#ffffff';
-		ctx.strokeStyle = '#101418';
-		ctx.lineWidth = 2;
-		ctx.beginPath();
-		ctx.moveTo(0, -7); ctx.lineTo(5, 6); ctx.lineTo(0, 3); ctx.lineTo(-5, 6);
-		ctx.closePath();
+		ctx.fillStyle = 'rgba(255,255,255,0.22)';
+		ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, 34, -Math.PI / 2 - 0.42, -Math.PI / 2 + 0.42); ctx.closePath(); ctx.fill();
+		ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#0b0908'; ctx.lineWidth = 2;
+		ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(6, 7); ctx.lineTo(0, 4); ctx.lineTo(-6, 7); ctx.closePath();
 		ctx.fill(); ctx.stroke();
 		ctx.restore();
-		// north indicator
-		ctx.fillStyle = 'rgba(255,255,255,0.9)';
-		ctx.font = 'bold 11px monospace';
+		// darker towards the rim, so the map sits inside its frame
+		const rim = ctx.createRadialGradient(w / 2, h / 2, w * 0.3, w / 2, h / 2, w * 0.74);
+		rim.addColorStop(0, 'rgba(0,0,0,0)'); rim.addColorStop(1, 'rgba(0,0,0,0.34)');
+		ctx.fillStyle = rim; ctx.fillRect(0, 0, w, h);
+		// north
+		ctx.fillStyle = 'rgba(11,9,8,0.82)';
+		ctx.fillRect(w / 2 - 9, 3, 18, 14);
+		ctx.strokeStyle = 'rgba(242,193,78,0.9)'; ctx.lineWidth = 1;
+		ctx.strokeRect(w / 2 - 8.5, 3.5, 17, 13);
+		ctx.fillStyle = '#f2c14e'; ctx.font = 'bold 10px ' + UI_FONT; ctx.textAlign = 'center';
+		ctx.fillText('N', w / 2, 13.5);
+	},
+
+	/** The compass strip in the interface's style. It runs right after gameplay.js's updateCompass,
+	    which has worked out the heading and the markers and written the coordinates: the same
+	    bearings and the same markers, on a plate that matches the rest of the HUD. */
+	paintCompass(game) {
+		const el = document.getElementById('compass');
+		const ctx = el.getContext('2d');
+		const k = el.width / 340, W = 340, H = 42;   // laid out at 340 x 42, on a canvas that may be finer
+		const p = game.player.pos;
+		ctx.setTransform(k, 0, 0, k, 0, 0);
+		ctx.clearRect(0, 0, W, H);
+		// the plate
+		ctx.beginPath(); roundRectPath(ctx, 0.5, 0.5, W - 1, H - 1, 6);
+		const plate = ctx.createLinearGradient(0, 0, 0, H);
+		plate.addColorStop(0, 'rgba(52, 44, 36, 0.9)'); plate.addColorStop(1, 'rgba(16, 13, 11, 0.94)');
+		ctx.fillStyle = plate; ctx.fill();
+		ctx.lineWidth = 1; ctx.strokeStyle = '#070605'; ctx.stroke();
+		ctx.beginPath(); roundRectPath(ctx, 1.5, 1.5, W - 3, H - 3, 5); ctx.strokeStyle = 'rgba(255,233,190,0.17)'; ctx.stroke();
+		for (const side of [0, 1]) {
+			const fade = ctx.createLinearGradient(side ? W : 0, 0, side ? W - 44 : 44, 0);
+			fade.addColorStop(0, 'rgba(16,13,11,0.5)'); fade.addColorStop(1, 'rgba(16,13,11,0)');
+			ctx.fillStyle = fade; ctx.fillRect(side ? W - 44 : 2, 2, 42, H - 4);
+		}
+		const heading = cameraBearing(game);
+		const half = Math.PI / 2;                 // the strip shows 180 degrees
+		const px = (W / 2) / half;                // pixels per radian
+		const names = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+		const place = (bearing) => {
+			let rel = bearing - heading;
+			while (rel > Math.PI) rel -= Math.PI * 2;
+			while (rel < -Math.PI) rel += Math.PI * 2;
+			return Math.abs(rel) > half ? null : W / 2 + rel * px;
+		};
 		ctx.textAlign = 'center';
-		ctx.fillText('N', w / 2, 12);
+		for (let i = -4; i <= 4; i++) {
+			const x = place(i * Math.PI / 4);
+			if (x === null) continue;
+			const major = i % 2 === 0;
+			ctx.globalAlpha = 1 - 0.55 * Math.pow(Math.abs(x - W / 2) / (W / 2), 2);
+			ctx.font = 'bold ' + (major ? 13 : 11) + 'px ' + UI_FONT;
+			ctx.fillStyle = major ? '#f6ecd2' : 'rgba(205,190,160,0.85)';
+			ctx.fillText(names[(i % 8 + 8) % 8], x, H - 7);
+			// a tick over each bearing, a short one half-way between
+			ctx.fillStyle = major ? 'rgba(255,233,190,0.55)' : 'rgba(255,233,190,0.25)';
+			ctx.fillRect(x - 0.5, H - (major ? 20 : 18), 1, major ? 5 : 3);
+			const t = place((i + 0.5) * Math.PI / 4);
+			if (t !== null) { ctx.fillStyle = 'rgba(255,233,190,0.18)'; ctx.fillRect(t - 0.5, H - 17, 1, 2); }
+		}
+		ctx.globalAlpha = 1;
+		// markers: home, waypoint, last death - above the bearings
+		for (const m of Nav.markers(game)) {
+			const d = Math.hypot(m.x - p.x, m.z - p.z);
+			if (d < 1) continue;                                   // standing on it: nothing to point at
+			let rel = bearingOf(m.x - p.x, m.z - p.z) - heading;
+			while (rel > Math.PI) rel -= Math.PI * 2;
+			while (rel < -Math.PI) rel += Math.PI * 2;
+			const outside = Math.abs(rel) > half;
+			const lim = half - 10 / px;                  // pinned markers stay fully inside the strip
+			const x = W / 2 + Math.max(-lim, Math.min(lim, rel)) * px;
+			ctx.globalAlpha = outside ? 0.68 : 1;   // a pinned marker is dimmer, but must still read against the plate
+			ctx.font = '13px ' + UI_FONT;
+			ctx.fillStyle = m.kind === 'home' ? '#f2e6a0' : m.kind === 'waypoint' ? '#8ad8ff' : '#ff6a5a';
+			ctx.fillText(m.kind === 'home' ? '⌂' : m.kind === 'waypoint' ? '◆' : '✖', x, 15);
+			if (!outside) {
+				ctx.font = 'bold 9px ' + UI_FONT;
+				ctx.fillStyle = 'rgba(255,255,255,0.85)';
+				ctx.fillText(d >= 10 ? Math.round(d / 10) * 10 + 'm' : Math.round(d) + 'm', x, 25);
+			}
+			ctx.globalAlpha = 1;
+		}
+		// the pointer: where you are looking
+		ctx.beginPath(); ctx.moveTo(W / 2 - 5, 0); ctx.lineTo(W / 2 + 5, 0); ctx.lineTo(W / 2, 6); ctx.closePath();
+		ctx.fillStyle = '#f2c14e'; ctx.fill();
+		ctx.strokeStyle = '#070605'; ctx.lineWidth = 1; ctx.stroke();
 	},
 	flashDamage() {
 		this.els.vignette.style.opacity = '0.55';
@@ -1366,7 +1594,11 @@ const UI = {
 		this.els.loading.classList.toggle('hidden', !v);
 		if (text) this.els.loadText.textContent = text;
 	},
-	setLoadProgress(f) { this.els.loadBar.style.width = Math.round(f * 100) + '%'; },
+	setLoadProgress(f) {
+		const pct = Math.round(f * 100) + '%';
+		this.els.loadBar.style.width = pct;
+		if (this.els.loadPct) this.els.loadPct.textContent = pct;
+	},
 	sleepFade(cb) {
 		this.els.sleepFade.style.opacity = '1';
 		setTimeout(() => { cb(); setTimeout(() => { this.els.sleepFade.style.opacity = '0'; }, 400); }, 700);
@@ -1376,55 +1608,173 @@ const UI = {
 /* tiny helper */
 function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
-/* HUD icons (drawn once) */
+/* ================================================================ pixel art for the interface */
+/* The monospace of the interface, for canvas text */
+const UI_FONT = '"DejaVu Sans Mono", Menlo, Consolas, monospace';
+
+/** A canvas from rows of characters; each character is a colour in pal (the others stay clear). */
+function pixelCanvas(rows, pal) {
+	const cv = document.createElement('canvas');
+	cv.width = rows[0].length; cv.height = rows.length;
+	const c = cv.getContext('2d');
+	for (let y = 0; y < rows.length; y++) for (let x = 0; x < rows[y].length; x++) {
+		const col = pal[rows[y][x]];
+		if (!col) continue;
+		c.fillStyle = col;
+		c.fillRect(x, y, 1, 1);
+	}
+	return cv;
+}
+
+/** A rounded rectangle as a path (for the plates on canvas). */
+function roundRectPath(ctx, x, y, w, h, r) {
+	ctx.moveTo(x + r, y);
+	ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+	ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+	ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+	ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y);
+	ctx.closePath();
+}
+
+/* A blocky display face for the big lettering (the wordmark, the death screen): seven cells tall,
+   strokes two cells thick, drawn with an outline, a lit top edge and a step of depth below. */
+const PIX_FONT = {
+	A: ['.XXXX.', 'XX..XX', 'XX..XX', 'XXXXXX', 'XX..XX', 'XX..XX', 'XX..XX'],
+	B: ['XXXXX.', 'XX..XX', 'XX..XX', 'XXXXX.', 'XX..XX', 'XX..XX', 'XXXXX.'],
+	C: ['.XXXXX', 'XX....', 'XX....', 'XX....', 'XX....', 'XX....', '.XXXXX'],
+	D: ['XXXXX.', 'XX..XX', 'XX..XX', 'XX..XX', 'XX..XX', 'XX..XX', 'XXXXX.'],
+	E: ['XXXXX', 'XX...', 'XX...', 'XXXX.', 'XX...', 'XX...', 'XXXXX'],
+	F: ['XXXXX', 'XX...', 'XX...', 'XXXX.', 'XX...', 'XX...', 'XX...'],
+	G: ['.XXXXX', 'XX....', 'XX....', 'XX.XXX', 'XX..XX', 'XX..XX', '.XXXXX'],
+	H: ['XX..XX', 'XX..XX', 'XX..XX', 'XXXXXX', 'XX..XX', 'XX..XX', 'XX..XX'],
+	I: ['XXXX', '.XX..', '.XX..', '.XX..', '.XX..', '.XX..', 'XXXX'],
+	J: ['..XXXX', '...XX.', '...XX.', '...XX.', '...XX.', 'XX.XX.', '.XXX..'],
+	K: ['XX..XX', 'XX.XX.', 'XXXX..', 'XXX...', 'XXXX..', 'XX.XX.', 'XX..XX'],
+	L: ['XX...', 'XX...', 'XX...', 'XX...', 'XX...', 'XX...', 'XXXXX'],
+	M: ['XX...XX', 'XXX.XXX', 'XXXXXXX', 'XX.X.XX', 'XX...XX', 'XX...XX', 'XX...XX'],
+	N: ['XX..XX', 'XXX.XX', 'XXXXXX', 'XX.XXXX', 'XX..XXX', 'XX...XX', 'XX...XX'],
+	O: ['.XXXX.', 'XX..XX', 'XX..XX', 'XX..XX', 'XX..XX', 'XX..XX', '.XXXX.'],
+	P: ['XXXXX.', 'XX..XX', 'XX..XX', 'XXXXX.', 'XX....', 'XX....', 'XX....'],
+	Q: ['.XXXX.', 'XX..XX', 'XX..XX', 'XX..XX', 'XX.XXX', 'XX..XX', '.XX.XX'],
+	R: ['XXXXX.', 'XX..XX', 'XX..XX', 'XXXXX.', 'XX.XX.', 'XX..XX', 'XX..XX'],
+	S: ['.XXXXX', 'XX....', 'XX....', '.XXXX.', '....XX', '....XX', 'XXXXX.'],
+	T: ['XXXXXXX', '...XX..', '...XX..', '...XX..', '...XX..', '...XX..', '...XX..'],
+	U: ['XX..XX', 'XX..XX', 'XX..XX', 'XX..XX', 'XX..XX', 'XX..XX', '.XXXX.'],
+	V: ['XX...XX', 'XX...XX', 'XX...XX', 'XX...XX', '.XX.XX.', '.XX.XX.', '..XXX..'],
+	W: ['XX....XX', 'XX....XX', 'XX....XX', 'XX.XX.XX', 'XX.XX.XX', 'XX.XX.XX', '.XX..XX.'],
+	X: ['XX...XX', 'XX...XX', '.XX.XX.', '..XXX..', '.XX.XX.', 'XX...XX', 'XX...XX'],
+	Y: ['XX...XX', 'XX...XX', '.XX.XX.', '..XXX..', '...XX..', '...XX..', '...XX..'],
+	Z: ['XXXXXX', '....XX', '...XX.', '..XX..', '.XX...', 'XX....', 'XXXXXX'],
+	'!': ['XX', 'XX', 'XX', 'XX', 'XX', '..', 'XX'],
+	'.': ['.', '.', '.', '.', '.', '.', 'X'],
+	' ': ['...', '...', '...', '...', '...', '...', '...'],
+};
+const pixLetters = (text) => [...String(text).toUpperCase()].map((ch) => PIX_FONT[ch] || PIX_FONT[' ']);
+
+/** The cells of a word in the display face: one blank column between letters. */
+function pixGrid(text) {
+	const grid = Array.from({ length: 7 }, () => []);
+	pixLetters(text).forEach((g, n) => {
+		if (n) for (const row of grid) row.push(false);
+		for (let x = 0; x < g[0].length; x++) for (let y = 0; y < 7; y++) grid[y].push(g[y][x] === 'X');
+	});
+	return grid;
+}
+
+/** How many pixels a word takes at the pixel size s. */
+function pixelTextSize(text, s) {
+	const t = Math.max(1, Math.round(s * 0.4));
+	return { w: pixGrid(text)[0].length * s + 2 * t, h: 8 * s + 2 * t };
+}
+
+/** Draw a word in the display face at (ox, oy). style: face (up to seven colours, top to bottom),
+    side (the step of depth under the letters), line (the outline), grass (two greens for the top
+    of every column, or none). */
+function drawPixelText(ctx, text, s, ox, oy, style) {
+	const t = Math.max(1, Math.round(s * 0.4)), b = Math.max(1, Math.round(s / 4)), e = Math.max(1, b - 1);
+	const grid = pixGrid(text), W = grid[0].length;
+	const at = (x, y) => x >= 0 && x < W && y >= 0 && y < 7 && grid[y][x];
+	// outline and depth
+	ctx.fillStyle = style.line;
+	for (let y = 0; y < 7; y++) for (let x = 0; x < W; x++) if (grid[y][x]) ctx.fillRect(ox + x * s - t, oy + y * s - t, s + 2 * t, s + 2 * t + s);
+	ctx.fillStyle = style.side;
+	for (let y = 0; y < 7; y++) for (let x = 0; x < W; x++) if (grid[y][x]) ctx.fillRect(ox + x * s, oy + y * s + s, s, s);
+	// faces
+	for (let y = 0; y < 7; y++) for (let x = 0; x < W; x++) if (grid[y][x]) {
+		ctx.fillStyle = style.grass && !at(x, y - 1) ? style.grass[1] : style.face[y];
+		ctx.fillRect(ox + x * s, oy + y * s, s, s);
+	}
+	// lit top and left edges, shaded right and bottom edges
+	for (let y = 0; y < 7; y++) for (let x = 0; x < W; x++) if (grid[y][x]) {
+		const cap = style.grass && !at(x, y - 1), X = ox + x * s, Y = oy + y * s;
+		if (!at(x, y - 1)) { ctx.fillStyle = cap ? style.grass[0] : 'rgba(255,255,255,0.42)'; ctx.fillRect(X, Y, s, b); }
+		if (!at(x - 1, y)) { ctx.fillStyle = 'rgba(255,255,255,0.14)'; ctx.fillRect(X, Y, e, s); }
+		if (!at(x + 1, y)) { ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.fillRect(X + s - e, Y, e, s); }
+		if (!at(x, y + 1)) { ctx.fillStyle = cap ? 'rgba(30,80,16,0.5)' : 'rgba(0,0,0,0.3)'; ctx.fillRect(X, Y + s - b, s, b); }
+	}
+}
+
+/* HUD icons, drawn once: nine-pixel art that the HUD shows at two units a pixel. The ninth row of
+   each is its shadow, so the HUD needs no filter to lift the icons off the world. */
+const SHADOW = 'rgba(0,0,0,0.4)';
 const ICONS = {};
 function buildHudIcons() {
-	ICONS.heartFull = makeIcon((P) => {
-		for (let y = 3; y < 13; y++) for (let x = 2; x < 14; x++) {
-			const dx = x < 8 ? x - 4 : x - 11, dy = y - 8;
-			const d = Math.hypot(dx, dy);
-			if (d < 4.6) P.px(x, y, d > 3.4 ? [60, 10, 10] : [220, 40, 40]);
-		}
-		P.px(5, 5, [255, 120, 120]); P.px(6, 5, [255, 120, 120]);
-	}, 1).toDataURL();
-	ICONS.heartHalf = makeIcon((P) => {
-		for (let y = 3; y < 13; y++) for (let x = 2; x < 14; x++) {
-			const dx = x < 8 ? x - 4 : x - 11, dy = y - 8;
-			const d = Math.hypot(dx, dy);
-			if (d < 4.6) P.px(x, y, x < 8 ? (d > 3.4 ? [60, 10, 10] : [220, 40, 40]) : [30, 30, 30]);
-		}
-		P.px(5, 5, [255, 120, 120]);
-	}, 2).toDataURL();
-	ICONS.heartEmpty = makeIcon((P) => {
-		for (let y = 3; y < 13; y++) for (let x = 2; x < 14; x++) {
-			const dx = x < 8 ? x - 4 : x - 11, dy = y - 8;
-			const d = Math.hypot(dx, dy);
-			if (d < 4.6) P.px(x, y, [35, 30, 30]);
-		}
-	}, 3).toDataURL();
-	ICONS.foodFull = makeIcon((P) => {
-		P.rect(5, 3, 6, 6, [190, 120, 60]);
-		P.rect(4, 4, 8, 4, [170, 100, 50]);
-		P.rect(6, 9, 4, 5, [230, 220, 200]);
-		P.px(6, 4, [220, 150, 90]);
-	}, 4).toDataURL();
-	ICONS.foodHalf = makeIcon((P) => {
-		P.rect(5, 3, 6, 6, [110, 75, 45]);
-		P.rect(6, 9, 4, 5, [160, 150, 130]);
-	}, 5).toDataURL();
-	ICONS.foodEmpty = makeIcon((P) => {
-		P.rect(5, 3, 6, 6, [70, 55, 40]);
-		P.rect(6, 9, 4, 5, [90, 85, 75]);
-	}, 6).toDataURL();
-	ICONS.armor = makeIcon((P) => {
-		P.rect(4, 5, 8, 6, [200, 200, 210]);
-		P.rect(5, 3, 6, 2, [200, 200, 210]);
-		P.rect(4, 9, 2, 2, [170, 170, 180]); P.rect(10, 9, 2, 2, [170, 170, 180]);
-		P.px(5, 4, [240, 240, 245]);
-	}, 7).toDataURL();
-	ICONS.bubble = makeIcon((P) => {
-		for (let y = 3; y < 13; y++) for (let x = 3; x < 13; x++) if (Math.hypot(x - 8, y - 8) < 4.6) P.px(x, y, [200, 230, 255]);
-		P.px(6, 6, [255, 255, 255]);
-	}, 8).toDataURL();
+	const O = '#1c0b09', K = '#4e3c39';                 // the outline, and the empty socket of a heart
+	const meat = (ch) => ch === 'm' || ch === 'h' || ch === 'd';
+	const swap = (rows, test, to) => rows.map((row) => [...row].map((ch, x) => test(ch, x) ? to : ch).join(''));
+	// the heart: two lobes, a glint on the left one, a point at the bottom
+	const heart = [
+		'.##...##.',
+		'#rh##rr#',
+		'#rhrrrrd#',
+		'#rrrrrrd#',
+		'.#rrrrd#.',
+		'..#rrd#..',
+		'...#r#...',
+		'....#....',
+		'....s....',
+	];
+	const red = { '#': O, r: '#ec3530', h: '#ff9d8e', d: '#a8161a', k: K, s: SHADOW };
+	ICONS.heartFull = pixelCanvas(heart, red).toDataURL();
+	ICONS.heartHalf = pixelCanvas(swap(heart, (ch, x) => x > 4 && ch !== '#' && ch !== '.', 'k'), red).toDataURL();
+	ICONS.heartEmpty = pixelCanvas(swap(heart, (ch) => ch !== '#' && ch !== '.' && ch !== 's', 'k'), { '#': O, k: K, s: SHADOW }).toDataURL();
+	// the drumstick: the meat at the top right, the bone to the lower left
+	const food = [
+		'....###..',
+		'...#hmm#.',
+		'..#hmmmm#',
+		'..#mmmmd#',
+		'.#W#mmd#.',
+		'#WW####..',
+		'#WW#.....',
+		'###......',
+		'sss......',
+	];
+	const brown = { '#': O, m: '#b97340', h: '#e2a770', d: '#8c5228', W: '#f6f1e4', k: '#4a423b', s: SHADOW };
+	ICONS.foodFull = pixelCanvas(food, brown).toDataURL();
+	ICONS.foodHalf = pixelCanvas(swap(food, (ch, x) => x < 4 && meat(ch), 'k'), brown).toDataURL();
+	ICONS.foodEmpty = pixelCanvas(swap(food, (ch) => meat(ch), 'k'), brown).toDataURL();
+	// a breastplate
+	ICONS.armor = pixelCanvas([
+		'.##...##.',
+		'#AA#.#AA#',
+		'#aaAAAAs#',
+		'#aAAAAAs#',
+		'.#AAAAs#.',
+		'.#AAAAA#.',
+		'.#AAAAA#.',
+		'.#######.',
+		'.xxxxxxx.',
+	], { '#': '#141a22', A: '#cfd8e6', a: '#f4f8fd', s: '#8e9bb0', x: SHADOW }).toDataURL();
+	// a bubble: light water in a ring of deep blue, a glint at the top left
+	const ring = [];
+	for (let y = 0; y < 9; y++) {
+		let row = '';
+		for (let x = 0; x < 9; x++) { const d = Math.hypot(x - 4, y - 4); row += d <= 3.3 ? 'B' : d <= 4.45 ? '#' : '.'; }
+		ring.push(row);
+	}
+	ring[2] = ring[2].slice(0, 3) + 'W' + ring[2].slice(4);
+	ring[8] = ring[7].replace(/[#B]/g, 's');   // its shadow, a pixel lower
+	ICONS.bubble = pixelCanvas(ring, { '#': '#173f6e', B: '#a6e0ff', W: '#ffffff', s: SHADOW }).toDataURL();
 	ICONS.bubbleEmpty = ICONS.bubble;
 }

@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#15120f">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%236b4526' d='M8 1l7 4v6l-7 4-7-4V5z'/%3E%3Cpath fill='%237ccf4f' d='M8 1l7 4-7 4-7-4z'/%3E%3Cpath fill='%23573819' d='M8 9v6l7-4V5z'/%3E%3Cpath fill='%23b6ec8a' d='M8 1l7 4-7 4-7-4z' opacity='.35'/%3E%3C/svg%3E">
 <script>
 	// early error capture for debugging / smoke tests
 	window.__errors = [];
@@ -28,11 +30,11 @@
 	<div id="hungerRow"><div id="airRow"></div><div id="hunger"></div></div>
 	<div id="itemName"></div>
 	<div id="dayHud"></div>
-	<canvas id="compass" width="340" height="42"></canvas>
+	<canvas id="compass" width="680" height="84" aria-hidden="true"></canvas>
 	<div id="coords"></div>
 	<div id="goal"></div>
 	<div id="advToast"></div>
-	<canvas id="minimap" width="148" height="148"></canvas>
+	<div id="minimapFrame"><canvas id="minimap" width="148" height="148"></canvas></div>
 	<div id="toast"></div>
 	<div id="clickHint">Click to capture the mouse</div>
 	<div id="debug"></div>
@@ -42,86 +44,149 @@
 	<div id="fireOverlay"></div>
 </div>
 
-<!-- ============================ screens ============================ -->
-<div id="titleScreen" class="screen">
-	<div class="panel big">
-		<h1>WebSurvival</h1>
-		<p class="dim">A Minecraft-style survival game that runs entirely in your browser.<br>
-		Gather, craft, build, farm, explore caves &amp; survive the night.</p>
-		<div id="titleWorlds"></div>
-		<div class="rowForm">
-			<input id="worldName" type="text" placeholder="World name" maxlength="24" value="">
-			<input id="worldSeed" type="text" placeholder="Seed (blank = random)">
+<!-- ============================ title ============================ -->
+<div id="titleScreen" class="screen title">
+	<div class="titleArt" aria-hidden="true">
+		<svg class="titleSky" viewBox="0 0 1280 720" preserveAspectRatio="xMidYMax slice" focusable="false">
+			<defs>
+				<linearGradient id="skyG" x1="0" y1="0" x2="0" y2="1">
+					<stop offset="0" stop-color="#1b2d5c"/><stop offset=".4" stop-color="#4779bf"/>
+					<stop offset=".7" stop-color="#9fc5e8"/><stop offset="1" stop-color="#f5dda9"/>
+				</linearGradient>
+				<radialGradient id="glowG" cx=".95" cy=".63" r=".6">
+					<stop offset="0" stop-color="#fff3c4" stop-opacity=".8"/><stop offset=".42" stop-color="#ffdc9e" stop-opacity=".24"/>
+					<stop offset="1" stop-color="#ffdc9e" stop-opacity="0"/>
+				</radialGradient>
+				<linearGradient id="farG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#93b6c6"/><stop offset="1" stop-color="#6d96ad"/></linearGradient>
+				<linearGradient id="midG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5c9584"/><stop offset="1" stop-color="#3d7366"/></linearGradient>
+				<linearGradient id="nearG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2d6852"/><stop offset="1" stop-color="#1a4435"/></linearGradient>
+			</defs>
+		<path fill="url(#skyG)" d="M0 0h1280v720H0z"/>
+		<path fill="url(#glowG)" d="M0 0h1280v720H0z"/>
+		<path fill="#fff6d2" d="M1180 404h72v12h-72zM1156 416h120v12h-120zM1132 428h168v12h-168zM1120 440h192v12h-192zM1120 452h192v12h-192zM1132 464h168v12h-168zM1156 476h120v12h-120zM1180 488h72v12h-72z"/>
+		<path fill="#ffe7a0" d="M1180 464h72v12h-72zM1192 476h48v12h-48zM1180 440h72v12h-72zM1204 428h24v12h-24z"/>
+		<path fill="url(#farG)" d="M0 720V432H48V450H120V468H408V450H480V432H528V414H648V432H816V414H888V396H960V378H1080V360H1128V342H1176V324H1272V342"/>
+		<path fill="url(#midG)" d="M0 720V480H40V465H80V450H140V435H260V450H300V465H340V480H400V495H600V510H900V525H960V540H1000V555H1040V570H1180V555H1260V540"/>
+		<path fill="#3b7060" d="M37 432h126v18h-126zM55 414h90v18h-90zM73 396h54v18h-54zM91 378h18v18h-18zM91 450h18v18h-18zM218 438h84v12h-84zM230 426h60v12h-60zM242 414h36v12h-36zM254 402h12v12h-12zM254 450h12v12h-12zM412 463h16v32h-16zM388 431h64v32h-64zM396 415h48v16h-48zM380 439h16v16h-16zM444 439h16v16h-16zM530 455h20v40h-20zM500 415h80v40h-80zM510 395h60v20h-60zM490 425h20v20h-20zM570 425h20v20h-20zM698 498h84v12h-84zM710 486h60v12h-60zM722 474h36v12h-36zM734 462h12v12h-12zM734 510h12v12h-12zM790 490h140v20h-140zM810 470h100v20h-100zM830 450h60v20h-60zM850 430h20v20h-20zM850 510h20v20h-20zM997 552h126v18h-126zM1015 534h90v18h-90zM1033 516h54v18h-54zM1051 498h18v18h-18zM1051 570h18v18h-18zM1090 550h140v20h-140zM1110 530h100v20h-100zM1130 510h60v20h-60zM1150 490h20v20h-20zM1150 570h20v20h-20z"/>
+		<path fill="url(#nearG)" d="M0 720V600H144V612H208V624H304V636H464V648H608V636H656V624H688V612H720V600H752V588H816V576H976V564H1136V576H1200V588"/>
+		<path fill="#1b4636" d="M-24 584h112v16h-112zM-8 568h80v16h-80zM8 552h48v16h-48zM24 536h16v16h-16zM24 600h16v16h-16zM185 584h14v28h-14zM164 556h56v28h-56zM171 542h42v14h-42zM157 563h14v14h-14zM213 563h14v14h-14zM216 608h112v16h-112zM232 592h80v16h-80zM248 576h48v16h-48zM264 560h16v16h-16zM264 624h16v16h-16zM367 622h98v14h-98zM381 608h70v14h-70zM395 594h42v14h-42zM409 580h14v14h-14zM409 636h14v14h-14zM456 632h112v16h-112zM472 616h80v16h-80zM488 600h48v16h-48zM504 584h16v16h-16zM504 648h16v16h-16zM607 610h98v14h-98zM621 596h70v14h-70zM635 582h42v14h-42zM649 568h14v14h-14zM649 624h14v14h-14zM744 556h16v32h-16zM720 524h64v32h-64zM728 508h48v16h-48zM712 532h16v16h-16zM776 532h16v16h-16zM808 560h112v16h-112zM824 544h80v16h-80zM840 528h48v16h-48zM856 512h16v16h-16zM856 576h16v16h-16zM966 552h84v12h-84zM978 540h60v12h-60zM990 528h36v12h-36zM1002 516h12v12h-12zM1002 564h12v12h-12zM1094 564h84v12h-84zM1106 552h60v12h-60zM1118 540h36v12h-36zM1130 528h12v12h-12zM1130 576h12v12h-12zM1211 568h10v20h-10zM1196 548h40v20h-40zM1201 538h30v10h-30zM1191 553h10v10h-10zM1231 553h10v10h-10z"/>
+		<path fill="#112e24" d="M0 690h1280v30H0z"/>
+		</svg>
+		<svg class="cloud c1" viewBox="-12 0 96 48" focusable="false"><path fill="#fff" d="M12 0h36v12h-36zM0 12h60v12h-60zM-12 24h84v12h-84zM0 36h48v12h-48z"/></svg>
+		<svg class="cloud c2" viewBox="-12 0 96 48" focusable="false"><path fill="#fff" d="M12 0h36v12h-36zM0 12h60v12h-60zM-12 24h84v12h-84zM0 36h48v12h-48z"/></svg>
+		<svg class="cloud c3" viewBox="-8 0 64 32" focusable="false"><path fill="#fff" d="M8 0h24v8h-24zM0 8h40v8h-40zM-8 16h56v8h-56zM0 24h32v8h-32z"/></svg>
+		<svg class="cloud c4" viewBox="-10 0 80 40" focusable="false"><path fill="#fff" d="M10 0h30v10h-30zM0 10h50v10h-50zM-10 20h70v10h-70zM0 30h40v10h-40z"/></svg>
+		<svg class="cloud c5" viewBox="-6 0 48 24" focusable="false"><path fill="#fff" d="M6 0h18v6h-18zM0 6h30v6h-30zM-6 12h42v6h-42zM0 18h24v6h-24z"/></svg>
+		<!-- a few of the game's own things, floating round the wordmark (ui.js gives them their icons) -->
+		<div class="titleFloaters"><img class="fl f1" alt=""><img class="fl f2" alt=""><img class="fl f3" alt=""><img class="fl f4" alt=""><img class="fl f5" alt=""><img class="fl f6" alt=""></div>
+	</div>
+
+	<div class="titleStack">
+		<div class="logoBox">
+			<canvas id="logoCanvas" width="440" height="112" role="img" aria-label="WebSurvival"></canvas>
+			<p class="tagline">A Minecraft-style survival game that runs entirely in your browser.<br>Gather, craft, build, farm, explore caves &amp; survive the night.</p>
 		</div>
-		<div class="rowForm">
-			<select id="worldMode">
-				<option value="survival">Survival</option>
-				<option value="creative">Creative</option>
-			</select>
-			<select id="worldDifficulty">
-				<option value="normal">Normal</option>
-				<option value="peaceful">Peaceful</option>
-				<option value="easy">Easy</option>
-				<option value="hard">Hard</option>
-			</select>
-			<button id="btnNewWorld" class="primary">Create New World</button>
+
+		<div class="panel titlePanel">
+			<div class="titleCols">
+				<section class="worlds">
+					<h3 class="secTitle">Your worlds</h3>
+					<div id="titleWorlds"></div>
+				</section>
+				<section class="newWorld">
+					<h3 class="secTitle">Create a new world</h3>
+					<label class="field" for="worldName"><span>World name</span><input id="worldName" type="text" placeholder="World name" maxlength="24" value=""></label>
+					<label class="field" for="worldSeed"><span>Seed</span><input id="worldSeed" type="text" placeholder="Seed (blank = random)"></label>
+					<div class="rowForm">
+						<select id="worldMode" aria-label="Game mode">
+							<option value="survival">Survival</option>
+							<option value="creative">Creative</option>
+						</select>
+						<select id="worldDifficulty" aria-label="Difficulty">
+							<option value="normal">Normal</option>
+							<option value="peaceful">Peaceful</option>
+							<option value="easy">Easy</option>
+							<option value="hard">Hard</option>
+						</select>
+						<button id="btnNewWorld" class="primary">Create New World</button>
+					</div>
+					<p class="dim small" id="difficultyBlurb"></p>
+				</section>
+			</div>
+			<div class="titleFoot">
+				<div class="rowBtns">
+					<button id="btnSettings">Settings</button>
+					<button id="btnControls">Controls</button>
+				</div>
+				<p class="dim small">Tip: your goals are shown at the top left, L lists them, and the recipe book in your inventory (E) knows every recipe.</p>
+			</div>
 		</div>
-		<p class="dim small" id="difficultyBlurb"></p>
-		<div class="rowBtns">
-			<button id="btnSettings">Settings</button>
-			<button id="btnControls">Controls</button>
-		</div>
-		<p class="dim small">Tip: your goals are shown at the top left, L lists them, and the recipe book in your inventory (E) knows every recipe.</p>
 	</div>
 </div>
 
+<!-- ============================ settings ============================ -->
 <div id="settingsScreen" class="screen hidden">
-	<div class="panel">
+	<div class="panel settings">
 		<h2>Settings</h2>
-		<div class="settingRow"><label>Render distance</label><input type="range" id="setDist" min="2" max="9" step="1"><span id="setDistVal"></span></div>
-		<div class="settingRow"><label>Field of view</label><input type="range" id="setFov" min="60" max="110" step="1"><span id="setFovVal"></span></div>
-		<div class="settingRow"><label>Mouse sensitivity</label><input type="range" id="setSens" min="0.2" max="3" step="0.1"><span id="setSensVal"></span></div>
-		<div class="settingRow"><label>Volume</label><input type="range" id="setVol" min="0" max="1" step="0.05"><span id="setVolVal"></span></div>
-		<div class="settingRow"><label>Invert mouse Y</label><input type="checkbox" id="setInvert"></div>
-		<div class="settingRow"><label>Difficulty</label>
-			<select id="setDifficulty">
-				<option value="peaceful">Peaceful</option>
-				<option value="easy">Easy</option>
-				<option value="normal">Normal</option>
-				<option value="hard">Hard</option>
-			</select>
+		<div class="setCols">
+			<div class="setCol">
+				<h3 class="setGroup">Graphics</h3>
+				<div class="settingRow"><label for="setDist">Render distance</label><input type="range" id="setDist" min="2" max="9" step="1"><span id="setDistVal"></span></div>
+				<div class="settingRow"><label for="setFov">Field of view</label><input type="range" id="setFov" min="60" max="110" step="1"><span id="setFovVal"></span></div>
+				<h3 class="setGroup">Controls</h3>
+				<div class="settingRow"><label for="setSens">Mouse sensitivity</label><input type="range" id="setSens" min="0.2" max="3" step="0.1"><span id="setSensVal"></span></div>
+				<div class="settingRow"><label for="setInvert">Invert mouse Y</label><input type="checkbox" id="setInvert"></div>
+				<h3 class="setGroup">Sound</h3>
+				<div class="settingRow"><label for="setVol">Volume</label><input type="range" id="setVol" min="0" max="1" step="0.05"><span id="setVolVal"></span></div>
+			</div>
+			<div class="setCol">
+				<h3 class="setGroup">Game</h3>
+				<div class="settingRow"><label for="setDifficulty">Difficulty</label>
+					<select id="setDifficulty">
+						<option value="peaceful">Peaceful</option>
+						<option value="easy">Easy</option>
+						<option value="normal">Normal</option>
+						<option value="hard">Hard</option>
+					</select>
+				</div>
+				<p class="dim small setBlurb" id="setDifficultyBlurb"></p>
+				<div class="settingRow"><label for="setCoords">Show coordinates</label><input type="checkbox" id="setCoords"></div>
+				<div class="settingRow"><label for="setCompass">Show compass</label><input type="checkbox" id="setCompass"></div>
+				<div class="settingRow"><label for="setGoal">Show goal hints</label><input type="checkbox" id="setGoal"></div>
+			</div>
 		</div>
-		<p class="dim small" id="setDifficultyBlurb"></p>
-		<div class="settingRow"><label>Show coordinates</label><input type="checkbox" id="setCoords"></div>
-		<div class="settingRow"><label>Show compass</label><input type="checkbox" id="setCompass"></div>
-		<div class="settingRow"><label>Show goal hints</label><input type="checkbox" id="setGoal"></div>
-		<button id="btnSettingsBack" class="primary">Done</button>
+		<div class="rowBtns"><button id="btnSettingsBack" class="primary">Done</button></div>
 	</div>
 </div>
 
+<!-- ============================ pause ============================ -->
 <div id="pauseScreen" class="screen hidden">
-	<div class="panel">
+	<div class="panel menu">
 		<h2>Game Paused</h2>
-		<button id="btnResume" class="primary">Back to Game</button>
-		<br>
-		<button id="btnAdv">Advancements (L)</button>
-		<button id="btnPauseHelp">How to play</button>
-		<button id="btnPauseSettings">Settings</button>
-		<br>
-		<button id="btnQuit">Save &amp; Quit to Title</button>
+		<div class="menuList">
+			<button id="btnResume" class="primary"><svg class="bi" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1h1v1h-1zM2 2h3v1h-3zM2 3h5v1h-5zM2 4h7v1h-7zM2 5h9v1h-9zM2 6h7v1h-7zM2 7h5v1h-5zM2 8h3v1h-3zM2 9h1v1h-1z"/></svg><span>Back to Game</span></button>
+			<button id="btnAdv"><svg class="bi" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1h10v1h-10zM0 2h1v1h-1zM2 2h8v1h-8zM11 2h1v1h-1zM0 3h1v1h-1zM2 3h8v1h-8zM11 3h1v1h-1zM0 4h1v1h-1zM2 4h8v1h-8zM11 4h1v1h-1zM1 5h10v1h-10zM2 6h8v1h-8zM4 7h4v1h-4zM4 8h4v1h-4zM2 9h8v1h-8z"/></svg><span>Advancements (L)</span></button>
+			<button id="btnPauseHelp"><svg class="bi" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1h4v1h-4zM7 1h4v1h-4zM1 2h6v1h-6zM8 2h3v1h-3zM1 3h2v1h-2zM5 3h6v1h-6zM1 4h2v1h-2zM5 4h2v1h-2zM9 4h2v1h-2zM1 5h2v1h-2zM5 5h2v1h-2zM9 5h2v1h-2zM1 6h2v1h-2zM5 6h2v1h-2zM9 6h2v1h-2zM1 7h2v1h-2zM5 7h2v1h-2zM9 7h2v1h-2zM1 8h7v1h-7zM9 8h2v1h-2zM2 9h4v1h-4zM7 9h3v1h-3z"/></svg><span>How to play</span></button>
+			<button id="btnPauseSettings"><svg class="bi" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 1h4v1h-4zM2 2h8v1h-8zM1 3h10v1h-10zM0 4h4v1h-4zM5 4h2v1h-2zM8 4h4v1h-4zM0 5h3v1h-3zM9 5h3v1h-3zM0 6h3v1h-3zM9 6h3v1h-3zM0 7h3v1h-3zM9 7h3v1h-3zM0 8h4v1h-4zM5 8h2v1h-2zM8 8h4v1h-4zM1 9h10v1h-10zM2 10h8v1h-8zM4 11h4v1h-4z"/></svg><span>Settings</span></button>
+		</div>
+		<div class="rowBtns"><button id="btnQuit"><svg class="bi" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1h5v1h-5zM1 2h1v1h-1zM5 2h1v1h-1zM1 3h1v1h-1zM5 3h1v1h-1zM8 3h2v1h-2zM1 4h1v1h-1zM5 4h1v1h-1zM9 4h2v1h-2zM1 5h1v1h-1zM5 5h6v1h-6zM1 6h1v1h-1zM5 6h1v1h-1zM9 6h2v1h-2zM1 7h1v1h-1zM5 7h1v1h-1zM8 7h2v1h-2zM1 8h1v1h-1zM5 8h1v1h-1zM1 9h5v1h-5z"/></svg><span>Save &amp; Quit to Title</span></button></div>
 		<p class="dim small">The world autosaves every 20 s and when you pause.</p>
 	</div>
 </div>
 
+<!-- ============================ death ============================ -->
 <div id="deathScreen" class="screen hidden">
 	<div class="panel death">
-		<h1>You Died!</h1>
+		<h1 class="pixel"><canvas id="deathTitle" width="360" height="72" aria-hidden="true"></canvas><span class="sr">You Died!</span></h1>
 		<p class="dim" id="deathInfo">Your items were dropped where you fell.</p>
-		<button id="btnRespawn" class="primary">Respawn</button>
-		<button id="btnDeathTitle">Title Screen</button>
+		<div class="rowBtns">
+			<button id="btnRespawn" class="primary">Respawn</button>
+			<button id="btnDeathTitle">Title Screen</button>
+		</div>
 	</div>
 </div>
 
+<!-- ============================ containers ============================ -->
 <div id="invScreen" class="screen container hidden"></div>
 <div id="tableScreen" class="screen container hidden"></div>
 <div id="furnaceScreen" class="screen container hidden"></div>
@@ -133,9 +198,11 @@
 <div id="helpScreen" class="screen hidden"></div>
 
 <div id="signScreen" class="screen hidden">
-	<div class="panel">
+	<div class="panel sign">
 		<h2>Write on Sign</h2>
+		<div id="signPreview" class="signBoard" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 		<textarea id="signText" rows="3" maxlength="120" placeholder="Sign text..."></textarea>
+		<div class="signMeta"><span id="signCount">0 / 120</span><span class="dim small">Up to four lines, about 14 characters each.</span></div>
 		<div class="rowBtns">
 			<button id="signSave" class="primary">Save</button>
 			<button id="signCancel">Cancel</button>
@@ -144,9 +211,11 @@
 </div>
 
 <div id="loadingScreen" class="screen hidden">
-	<div class="panel">
+	<div class="panel loading">
+		<img id="loadIcon" alt="">
 		<h2 id="loadText">Loading...</h2>
 		<div class="loadBarWrap"><div id="loadBar"></div></div>
+		<div class="loadMeta"><span id="loadPct">0%</span><span class="dim small">Terrain, light and meshes</span></div>
 	</div>
 </div>
 
