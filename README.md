@@ -388,7 +388,7 @@ python3 tools/playability_test.py [--seed=4242]
 # the HUD pieces and that every screen opens with its controls inside the panel
 python3 tools/looks_blocks_test.py && python3 tools/looks_items_test.py && python3 tools/looks_interface_test.py
 
-# or all of the above in turn, each on its own port (about half an hour)
+# or all of the above in turn, each on its own port (about 25 minutes)
 WS_TEST_PORT=8970 tools/run_suites.sh            # or name suites: tools/run_suites.sh smoke village
 
 # syntax check everything
