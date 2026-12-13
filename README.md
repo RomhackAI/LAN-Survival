@@ -335,7 +335,7 @@ LAN-Survival/
 │   ├── looks_blocks_test.py, looks_items_test.py, looks_interface_test.py
 │   │                       the generated looks: tile order and determinism, every icon, the
 │   │                       design tokens and every screen's layout
-│   ├── run_suites.sh        all of the above in turn, each on its own port (about half an hour)
+│   ├── run_suites.sh        all of the above in turn, each on its own port (about 25 minutes)
 │   ├── visual_probe.py      a photo rig: reproducible pictures of the atlas, block walls, terrain,
 │   │                       mobs, the player, structures, every screen and the sky
 │   └── docs_shots.py        retakes every picture the README shows, from fixed scenes

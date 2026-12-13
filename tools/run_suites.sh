@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run the integration suites in turn and summarise. About half an hour for all of them.
+# Run the integration suites in turn and summarise. About 25 minutes for all of them.
 #   tools/run_suites.sh                 everything, including the single-file build
 #   tools/run_suites.sh smoke village   only the suites named (see the list below)
 # Each run gets a port of its own, so this can share the machine with other runs.
@@ -41,13 +41,6 @@ if wants structure; then
     for seed in 1 777; do run "structure-$seed" tools/structure_test.py "--seed=$seed"; done
 fi
 if wants looks; then
-    for t in tools/looks_*_test.py; do
-        [ -e "$t" ] || continue
-        run "$(basename "$t" .py)" "$t"
-    done
-fi
-if [ -z "$names" ]; then
-    # everything not named above: the per-area suites, if there are any
     for t in tools/looks_*_test.py; do
         [ -e "$t" ] || continue
         run "$(basename "$t" .py)" "$t"
