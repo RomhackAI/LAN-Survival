@@ -453,7 +453,7 @@ const Mesher = {
 						// plants (cross shapes) sway in the wind and carry the biome tint;
 						// cobwebs hang still and stay white
 						const isPlant = shape === 'cross' && !def.noSway;
-						this.emitCustom(buckets, world, wx, y, wz, id, def, meta, getB, getSky, getBL, isPlant ? tintAt(lx, lz) : null, isPlant);
+						this.emitCustom(buckets, world, wx, y, wz, id, def, meta, getB, getSky, getBL, isPlant && !/^(flower_|mushroom_|wheat_)/.test(def.name) ? tintAt(lx, lz) : null, isPlant);
 					}
 				}
 			}
@@ -640,7 +640,7 @@ const Mesher = {
 					v = v0 + corner[2] * (v1 - v0);
 				} else {
 					const t = face.n[0] !== 0 ? corner[2] : corner[0];
-					u = u0 + t * (u1 - u0);
+					u = u0 + (face.flipU ? 1 - t : t) * (u1 - u0);
 					v = v0 + corner[1] * (v1 - v0);
 				}
 				const k3 = k * 3;
@@ -850,12 +850,15 @@ const Mesher = {
 			const f = meta ? meta.facing || 0 : 0;
 			this.emitBox(bucket, x, y, z, [1 / 16, 0, 1 / 16, 15 / 16, 14 / 16, 15 / 16], tileOf(tiles.top), tileOf(tiles.side), tileOf(tiles.top), front, f, L, null, flags);
 		} else if (shape === 'bed') {
-			const topTile = tileOf(tiles.top);
-			this.emitBox(bucket, x, y, z, [0, 0, 0, 1, 9 / 16, 1], topTile, tileOf(tiles.side), tileOf(tiles.bottom || 'planks'), null, 0, L, null, flags);
+			const topTile = tileOf(tiles.top), f = meta ? meta.facing || 0 : 0;
+			// the pillow sits at the far edge from the foot: turn the top tile with the bed
+			const turnTop = [(c) => [c[0], 1 - c[2]], (c) => [c[2], 1 - c[0]], (c) => [1 - c[0], c[2]], (c) => [1 - c[2], c[0]]][f & 3];
+			const map = (c, n) => n[1] !== 0 ? turnTop(c) : (n[0] !== 0 ? [c[2], c[1]] : [c[0], c[1]]);
+			this.emitBox(bucket, x, y, z, [0, 0, 0, 1, 9 / 16, 1], topTile, tileOf(tiles.side), tileOf(tiles.bottom || 'planks'), null, 0, L, null, flags, map);
 		} else if (shape === 'campfire') {
 			const t = tileOf('campfire_log');
 			this.emitBox(bucket, x, y, z, [1 / 16, 0, 1 / 16, 15 / 16, 4 / 16, 15 / 16], t, t, t, null, 0, L, null, flags);
-			this.emitCross(bucket, x, y + 3 / 16, z, tileOf('flame'), [Math.max(sky, 1), 1], WHITE, 0.6, 0.75, flags);
+			this.emitCross(bucket, x, y + 3 / 16, z, tileOf('flame'), [Math.max(sky, 1), 1], WHITE, 0, 0.85, flags);
 		} else if (shape === 'sign') {
 			const t = tileOf(tiles.all);
 			this.emitBox(bucket, x, y, z, [7 / 16, 0, 7 / 16, 9 / 16, 10 / 16, 9 / 16], t, t, t, null, 0, L, null, flags);
@@ -901,7 +904,7 @@ const Mesher = {
 		const fd = [[0, 0, 1], [1, 0, 0], [0, 0, -1], [-1, 0, 0]][facing || 0];
 		const quads = [
 			{ f: [1, 0, 0], code: 0, c: [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], tile: tileSideIdx },
-			{ f: [-1, 0, 0], code: 3, c: [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, y0]], tile: tileSideIdx },
+			{ f: [-1, 0, 0], code: 3, c: [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], tile: tileSideIdx },
 			{ f: [0, 1, 0], code: 1, c: [[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]], tile: tileTopIdx },
 			{ f: [0, -1, 0], code: 4, c: [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], tile: tileBottomIdx },
 			{ f: [0, 0, 1], code: 2, c: [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], tile: tileSideIdx },
@@ -926,7 +929,8 @@ const Mesher = {
 					v = uv.v0 + c[2] * (uv.v1 - uv.v0);
 				} else {
 					const t = q.f[0] !== 0 ? c[2] : c[0];
-					u = uv.u0 + t * (uv.u1 - uv.u0);
+					const flip = q.f[0] > 0 || q.f[2] < 0;      // the faces whose u runs with the world the other way
+					u = uv.u0 + (flip ? 1 - t : t) * (uv.u1 - uv.u0);
 					v = uv.v0 + c[1] * (uv.v1 - uv.v0);
 				}
 				bucket.vert(lx + c[0], y + c[1], lz + c[2], u, v, L[0], L[1], 1, T[0], T[1], T[2], q.code | F);

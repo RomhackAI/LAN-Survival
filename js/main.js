@@ -1378,14 +1378,15 @@ class Game {
 			this.heldGroup.add(root);
 			// the arm: a teal sleeve, then the bare forearm. The fist is a part of its own, drawn after
 			// whatever is held, so that it closes over the handle
-			root.add(this.handArm = mkMesh(root, [{ w: 0.135, h: 0.35, d: 0.135, skin: S.sleeve, y: -0.175 }, { w: 0.11, h: 0.14, d: 0.11, skin: S.bare, y: -0.42 }], 0, 0.49, 0, true));
-			root.add(this.handFist = mkMesh(root, [{ w: 0.13, h: 0.13, d: 0.12, skin: S.bare, y: 0 }], 0, 0, 0));
+			root.add(this.handArm = mkMesh(root, [{ w: 0.112, h: 0.27, d: 0.112, skin: S.sleeve, y: -0.135 }, { w: 0.092, h: 0.10, d: 0.092, skin: S.bare, y: -0.32 }], 0, 0.37, 0, true));
+			root.add(this.handFist = mkMesh(root, [{ w: 0.118, h: 0.105, d: 0.108, skin: S.bare, y: -0.006 }, { w: 0.04, h: 0.052, d: 0.048, skin: S.bare, x: -0.038, y: 0.044, z: 0.042 }], 0, 0, 0));
 			root.add(this.handItem = new THREE.Group());
 			for (const m of [this.handArm, this.handFist]) { setTint(m.material, 0xffffff); m.material.depthTest = false; }
 			this.handArm.renderOrder = 10;
 			this.handFist.renderOrder = 12;
-			// where the hand rests and which way the arm runs, in the camera's frame
-			const R = this.handRest = { at: new THREE.Vector3(0.36, -0.33, -0.72), dir: new THREE.Vector3(0.72, -0.12, 0.42).normalize(), size: 1 };
+			// where the hand rests and which way the arm runs, in the camera's frame: the fist sits in
+			// the lower right corner, the sleeve leaves the frame behind it
+			const R = this.handRest = { at: new THREE.Vector3(0.41, -0.39, -0.70), dir: new THREE.Vector3(0.52, -0.56, 0.58).normalize(), size: 0.86 };
 			root.scale.setScalar(R.size);
 			root.position.copy(R.at);
 			root.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), R.dir);
@@ -1424,10 +1425,10 @@ class Game {
 				if (id === 'torch') {
 					// a real torch: a stick the fist holds low, coal at its top, a flame that keeps its light
 					const stick = new THREE.Group();
-					mkMesh(stick, [{ w: 0.045, h: 0.34, d: 0.045, skin: hide('held-torch', 0x8a6234, { cell: 2, dark: 0.88, light: 1.06, detail: { front: (F) => F.rect(0, 0, F.W, 3, 0x2a2420), top: () => {}, bottom: (F) => F.fill(0x5a4024) } }), y: 0.17 }], 0, 0, 0);
-					mkMesh(stick, [{ w: 0.058, h: 0.065, d: 0.058, skin: hide('held-torch-flame', 0xffc040, { form: 0, detail: { top: (F) => F.fill(0xfff0b0), bottom: () => {} } }), y: 0.375 }], 0, 0, 0);
-					stick.position.set(R.at.x - 0.005, R.at.y - 0.08, R.at.z + 0.02);
-					stick.rotation.set(-0.1, 0.35, 0.1);
+					mkMesh(stick, [{ w: 0.042, h: 0.26, d: 0.042, skin: hide('held-torch', 0x8a6234, { cell: 2, dark: 0.88, light: 1.06, detail: { front: (F) => F.rect(0, 0, F.W, 3, 0x2a2420), top: () => {}, bottom: (F) => F.fill(0x5a4024) } }), y: 0.13 }], 0, 0, 0);
+					mkMesh(stick, [{ w: 0.055, h: 0.06, d: 0.055, skin: hide('held-torch-flame', 0xffc040, { form: 0, detail: { top: (F) => F.fill(0xfff0b0), bottom: () => {} } }), y: 0.29 }], 0, 0, 0);
+					stick.position.set(R.at.x - 0.005, R.at.y - 0.06, R.at.z + 0.02);
+					stick.rotation.set(-0.06, 0.3, 0.06);
 					hang(stick, 11, false);
 					const flame = stick.children[1];
 					flame.material.userData.glow = true;          // it is a light of its own: the dark does not dim it
@@ -1435,8 +1436,8 @@ class Game {
 					// a block: a cube turned to show three faces, resting over the fist
 					const mesh = Mesher.makeBlockMesh(blkId(def.place));
 					if (mesh) {
-						mesh.scale.setScalar(0.26);
-						mesh.position.set(R.at.x - 0.02, R.at.y + 0.11, R.at.z - 0.05);
+						mesh.scale.setScalar(0.22);
+						mesh.position.set(R.at.x - 0.02, R.at.y + 0.10, R.at.z - 0.05);
 						mesh.rotation.set(0.1, Math.PI / 4 + 0.15, 0.04);
 						hang(mesh, 11, false);
 					}
@@ -1470,8 +1471,11 @@ class Game {
 								if (take) { gx += (turn ? N - 1 - x : x) + 0.5; gy += y + 0.5; gn++; }
 							}
 							if (!gn) { for (let y = 0; y < M; y++) for (let x = 0; x < N; x++) if (on(x, y)) { gx += (turn ? N - 1 - x : x) + 0.5; gy += y + 0.5; gn++; } }
+							// a bow is held by the middle of its belly, so that its limbs stand up and down
+							// out of the fist; everything else is hung from the part the fist closes on
+							const grip = id === 'bow' ? [N / 2, M / 2] : [gx / gn, gy / gn];
 							const px = (x) => (turn ? N - 1 - x : x);
-							const SIZE = (weapon ? 0.37 : 0.3) / Math.max(x1 - x0 + 1, y1 - y0 + 1), T = SIZE * 0.9, e = 0.03;   // a pixel across and nearly that deep; inset so edges do not bleed
+							const SIZE = (weapon ? 0.30 : id === 'bow' ? 0.38 : 0.24) / Math.max(x1 - x0 + 1, y1 - y0 + 1), T = SIZE * 0.9, e = 0.03;   // a pixel across and nearly that deep; inset so edges do not bleed
 							const pos = [], uvs = [], col = [], idx = [];
 							const vert = (X, Y, Z, u, v, l) => { pos.push(X, Y, Z); uvs.push(u, v); col.push(l, l, l); return pos.length / 3 - 1; };
 							const quad = (a, b, c, d) => { idx.push(a, b, c, a, c, d); };
@@ -1496,7 +1500,7 @@ class Game {
 							geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
 							geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
 							geo.setIndex(idx);
-							geo.userData.grip = [(gx / gn - N / 2) * SIZE, (M / 2 - gy / gn) * SIZE];
+							geo.userData.grip = [(grip[0] - N / 2) * SIZE, (M / 2 - grip[1]) * SIZE];
 							geo.userData.turn = turn;
 							this._heldGeo.set(id, geo);
 						}
@@ -1504,7 +1508,7 @@ class Game {
 					if (geo) {
 						const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: itemIconTexture(id), vertexColors: true }));
 						// the fist closes on the grip; the rest of the icon stands up from it
-						mesh.rotation.set(0.08, geo.userData.turn ? 0.42 : -0.45, geo.userData.turn ? 0.2 : 0.12);   // turned to show the depth of it
+						mesh.rotation.set(0.07, geo.userData.turn ? 0.3 : id === 'bow' ? 0.12 : -0.16, id === 'bow' ? 0.4 : geo.userData.turn ? 0.16 : 0.1);   // turned to show the depth of it
 						const v = new THREE.Vector3(-geo.userData.grip[0], -geo.userData.grip[1], 0).applyEuler(mesh.rotation);
 						mesh.position.set(R.at.x + v.x, R.at.y + v.y + 0.01, R.at.z + v.z - 0.02);
 						hang(mesh, 11, false);

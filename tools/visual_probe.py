@@ -340,8 +340,14 @@ def part_mobs(a):
                 g.mobs.mobs.filter((m) => m.__photo).forEach((m) => { m.dead = true; });
                 window.__photo = [];
                 types.forEach((t, i) => {
-                    const m = g.mobs.spawn(t, x0 + 0.5 + (i - (types.length - 1) / 2) * 1.6, 60.01, z0 + 0.5);
-                    m.wanderTimer = m.fleeT = 1e9; m.wander = null; m.eggTimer = 1e9; m.__photo = true; window.__photo.push(m);
+                    const mx = x0 + 0.5 + (i - (types.length - 1) / 2) * 2.3;
+                    const m = g.mobs.spawn(t, mx, 60.01, z0 + 0.5);
+                    // freeze it before it takes a step: a zombie next to a golem would hurt it, and a
+                    // frozen hurt flash would leave it red in the picture
+                    m.update = () => {}; m.hurtT = 0; m.fireT = 0;
+                    m.wanderTimer = m.fleeT = 1e9; m.wander = null; m.eggTimer = 1e9; m.__photo = true;
+                    m.group.position.set(mx, 60.01, z0 + 0.5); m.group.rotation.y = Math.PI; m.group.scale.setScalar(m.def.scale || 1);
+                    window.__photo.push(m);
                 });
                 return window.__photo.map(m => m.type);
             };
@@ -351,20 +357,16 @@ def part_mobs(a):
             if not got:
                 print('no mobs for', types)
                 continue
-            # stand them in a row where they were put, facing the camera, and freeze them there
-            time.sleep(0.5)
-            js("""window.__photo.forEach((m, i) => {
-                m.update = () => {}; m.body.pos = { x: window.__x0 + 0.5 + (i - (window.__photo.length - 1) / 2) * 1.6, y: 60.01, z: window.__z0 + 0.5 };
-                m.group.position.set(m.body.pos.x, 60.01, m.body.pos.z); m.group.rotation.y = Math.PI; m.group.scale.setScalar(m.def.scale || 1); });""")
+            # they were frozen where they were put, facing the camera
+            time.sleep(0.2)
             n = len(got)
-            tall = js("return window.__photo.some(m => m.def.h > 2.3)")
-            dist = max(3.6, n * 1.6 * 0.56)
             x0, z0 = js("return [window.__x0, window.__z0]")
-            cam(d, [x0 + 0.5, (62.3 if tall else 61.45), z0 + 0.5 + dist], [x0 + 0.5, 61.3, z0 + 0.5], fly=False, hand=False, hud=False)
+            dist = max(5.2, n * 2.3 * 0.62)
+            cam(d, [x0 + 0.5, 62.0, z0 + 0.5 + dist], [x0 + 0.5, 61.45, z0 + 0.5], fly=False, hand=False, hud=False)
             time.sleep(0.9)
             snap(d, f'{a.out}/mobs_{gi}.png')
             # and a close-up of the faces
-            cam(d, [x0 + 0.5, 61.75, z0 + 0.5 + max(2.4, n * 1.6 * 0.5)], [x0 + 0.5, 61.6, z0 + 0.5], fly=False, hand=False, hud=False)
+            cam(d, [x0 + 0.5, 61.9, z0 + 0.5 + max(3.8, n * 2.3 * 0.5)], [x0 + 0.5, 61.55, z0 + 0.5], fly=False, hand=False, hud=False)
             time.sleep(0.5)
             snap(d, f'{a.out}/mobs_{gi}_close.png')
         return finish(d, js)

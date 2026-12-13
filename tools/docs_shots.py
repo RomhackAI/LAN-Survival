@@ -312,6 +312,52 @@ def structure_gallery(out, only, seed=1):
         js("""(function(){ const g = game; g.player.setGameMode('creative'); g.mobs.spawnTimer = 1e9; UI.close(); g.state = 'playing';
             window.__day = () => { g.world.time = 0.25; g.daynight.time = 0; }; window.__day(); return 1; })()""")
 
+        # Trees grow where the seed and the world generator put them, so a camera that stood in the
+        # open last time can be inside a canopy now. Start from the planned spot and step up, back
+        # and round, and keep the first place with the clearest view: nothing solid or leafy round
+        # the lens, no leaves in front of the structure, no hill before it.
+        VANTAGE = r"""(function(cfg){
+            const w = game.world, EYE = 1.62, c = cfg.c, p = cfg.p, T = cfg.t;
+            const at = (x, y, z) => { w.ensureChunk(Math.floor(x / 16), Math.floor(z / 16)); return w.getBlock(Math.floor(x), Math.floor(y), Math.floor(z)); };
+            const leafy = (b) => b !== 0 && /leaves/.test(B.list[b].name);
+            // what a ray from the lens meets before it has gone `reach` of its way to its end
+            const ray = (a, b, reach) => {
+                const d = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), n = Math.ceil(d * 4);
+                let bad = 0, solidAt = 1;
+                for (let i = 1; i <= n; i++) {
+                    const k = i / n; if (k > reach) break;
+                    const bl = at(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k);
+                    if (leafy(bl)) bad += 3; else if (bl !== 0 && SOLID[bl] && solidAt === 1) solidAt = k;
+                }
+                return bad + (solidAt < reach * 0.45 ? 10 : 0);
+            };
+            // nothing solid or leafy in the blocks round the lens that lie in front of it
+            const clearAhead = (e, dir) => {
+                for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+                    const len = Math.hypot(dx, dy, dz); if (!len || (dx * dir[0] + dy * dir[1] + dz * dir[2]) / len < 0) continue;
+                    const bl = at(e[0] + dx, e[1] + dy, e[2] + dz); if (bl !== 0 && (SOLID[bl] || leafy(bl))) return false;
+                }
+                return true;
+            };
+            const score = (feet) => {
+                const e = [feet[0], feet[1] + EYE, feet[2]], dx = T[0] - e[0], dy = T[1] - e[1], dz = T[2] - e[2], d = Math.hypot(dx, dy, dz);
+                const dir = [dx / d, dy / d, dz / d], side = Math.hypot(dx, dz) > 0.01 ? [-dz / Math.hypot(dx, dz), 0, dx / Math.hypot(dx, dz)] : [1, 0, 0];
+                let bad = clearAhead(e, dir) ? 0 : 12;
+                bad += ray(e, T, 1);                                    // the structure itself may stand at the end of this one
+                for (const o of [[0, 2.5, 0], [0, -2.5, 0], [side[0] * 3.5, 0, side[2] * 3.5], [-side[0] * 3.5, 0, -side[2] * 3.5]]) bad += ray(e, [T[0] + o[0], T[1] + o[1], T[2] + o[2]], 0.6);
+                return bad;
+            };
+            let best = null;
+            const reach = Math.hypot(p[0], p[2]), face = Math.atan2(p[2], p[0]);
+            for (const up of [0, 2, 4, 6, 9]) for (const back of [1, 1.3, 1.7, 2.2]) for (const turn of [0, 0.4, -0.4, 0.8, -0.8]) {
+                const a = face + turn, feet = [c[0] + Math.cos(a) * reach * back, c[1] + p[1] + up, c[2] + Math.sin(a) * reach * back];
+                const bad = score(feet), cost = up + (back - 1) * 6 + Math.abs(turn) * 3;
+                if (!best || bad < best.bad || (bad === best.bad && cost < best.cost)) best = { p: feet, bad, cost };
+                if (bad === 0 && cost === 0) break;
+            }
+            return { p: best.p, bad: best.bad, moved: Math.hypot(best.p[0] - c[0] - p[0], best.p[1] - c[1] - p[1], best.p[2] - c[2] - p[2]) };
+        })(__CFG__)"""
+
         def surface(kind, p, t, dusk=False):
             info = js("""(function(t){ const s = __T.nearest(t, null, Math.floor(game.player.pos.x), Math.floor(game.player.pos.z), 14, 3);
                 if (s) s.found = true;                       // no discovery toast
@@ -322,8 +368,11 @@ def structure_gallery(out, only, seed=1):
             time.sleep(0.3)
             s.time_of_day(0.505 if dusk else 0.25, 1.2 if dusk else 0.4)
             cx, cz, L = info
-            near = 15 if kind == 'desert_pyramid' else 11
-            s.look_from([cx + p[0], L + p[1], cz + p[2]], [cx + t[0], L + t[1], cz + t[2]], fly=True)
+            cfg = dict(c=[cx, L, cz], p=p, t=[cx + t[0], L + t[1], cz + t[2]])
+            spot = js(VANTAGE.replace('__CFG__', json.dumps(cfg)))
+            if spot['moved'] > 0.5 or spot['bad']:
+                print(kind, 'camera moved %.1f blocks; %d still in the way' % (spot['moved'], spot['bad']))
+            s.look_from(spot['p'], cfg['t'], fly=True)
             time.sleep(2.2)
             s.game({'desert_pyramid': 'pyramid', 'pillager_outpost': 'outpost'}.get(kind, kind), hud=False)
 

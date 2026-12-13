@@ -53,10 +53,16 @@ SURVEY = r"""(function(){
             // a full cube: lit from above, the face at the lower left next, the one at the lower right darkest
             report.cubes++;
             if (opaque < 700) report.errors.push(def.name + ': cube has only ' + opaque + ' px');
-            // the mean light of the middle of each face (single texels differ with the texture)
+            // the mean light of the middle of each face (single texels differ with the texture). Only
+            // a cube whose three visible faces share one tile says anything about the light: a block
+            // with a top of its own (TNT's fuse, an end frame's eye) is as bright as its own texture.
+            const sideTile = bdef.tiles.side || bdef.tiles.all;
+            const oneTile = (bdef.tiles.top || bdef.tiles.all) === sideTile && (bdef.tiles.bottom || bdef.tiles.all) === sideTile;
             const mean = (x0, y0) => { let s = 0; for (let y = y0; y < y0 + 8; y++) for (let x = x0; x < x0 + 8; x++) s += lum(d, (y * N + x) * 4); return s / 64; };
-            const top = mean(12, 4), left = mean(4, 18), right = mean(20, 18);
-            if (!(top > left && top > right && (bdef.frontTile || left > right))) report.style.push(def.name + ': faces are not lit top, left, right (' + [top, left, right].map(Math.round) + ')');
+            if (oneTile) {
+                const top = mean(12, 4), left = mean(4, 18), right = mean(20, 18);
+                if (!(top > left && top > right && (bdef.frontTile || left > right))) report.style.push(def.name + ': faces are not lit top, left, right (' + [top, left, right].map(Math.round) + ')');
+            }
         } else if (!bdef && edge >= 20 && darkEdge < edge * 0.7) {
             // a drawn object has a dark outline round its silhouette (blocks are not outlined)
             report.style.push(def.name + ': outline too light (' + darkEdge + ' of ' + edge + ' edge px are dark)');

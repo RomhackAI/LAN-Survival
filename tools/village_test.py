@@ -183,10 +183,14 @@ def main():
             const final = new Map();
             for (const [x, y, z, name] of v.writes) final.set(x + ',' + y + ',' + z, [x, y, z, name]);
             let missing = 0, checked = 0; const missingList = [];
+            // wheat ripens as the world ticks: one stage further than sown is the crop growing,
+            // not a block the village failed to place
+            const crop = (n) => n.startsWith('wheat_') ? 'wheat' : n;
             for (const [x, y, z, name] of final.values()) {
                 checked++;
                 if (name === 'air') continue;
-                if (w.getBlock(x, y, z) !== blkId(name)) { missing++; if (missingList.length < 6) missingList.push([x, y, z, name, B.list[w.getBlock(x, y, z)].name]); }
+                const got = B.list[w.getBlock(x, y, z)].name;
+                if (crop(got) !== crop(name)) { missing++; if (missingList.length < 6) missingList.push([x, y, z, name, got]); }
             }
             let doors = 0, windows = 0, interiors = 0;
             for (const h of v.houses) {

@@ -293,6 +293,8 @@ def run_checks(driver, errors, total_time, shot, mode, page=""):
         (function(){
             const plantIds = new Set([blkId('tall_grass'), blkId('flower_poppy'), blkId('flower_dandelion'), blkId('flower_blue'), blkId('mushroom_brown'), blkId('mushroom_red'), blkId('sapling_oak'), blkId('sapling_pine'), blkId('sugar_cane'), blkId('pumpkin'), blkId('melon'), blkId('cactus')]);
             const logO = blkId('log_oak'), logP = blkId('log_pine');
+            const isLog = (id) => id === logO || id === logP;
+            const at = (c, lx, y, lz) => lx < 0 || lx > 15 || lz < 0 || lz > 15 || y < 0 || y >= WORLD_H ? -1 : c.blocks[(y * 16 + lz) * 16 + lx];
             let floating = 0;
             for (const [k, c] of game.world.chunks) {
                 if (!c.generated) continue;
@@ -302,7 +304,17 @@ def run_checks(driver, errors, total_time, shot, mode, page=""):
                         if (id === 0) continue;
                         const below = c.blocks[((y - 1) * 16 + lz) * 16 + lx];
                         if (plantIds.has(id) && (below === 0 || below === blkId('water'))) floating++;
-                        if ((id === logO || id === logP) && below !== logO && below !== logP && !SOLID[below]) floating++;
+                        if (isLog(id) && !isLog(below) && !SOLID[below]) {
+                            // a log need not stand on the one below it: a branch reaches out from
+                            // the trunk, and a house's timber frame is fixed into the wall. It is
+                            // only floating if it touches no wood and no built block at all.
+                            let held = false;
+                            for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]) {
+                                const n = at(c, lx + dx, y + dy, lz + dz);
+                                if (n < 0 || isLog(n) || SOLID[n]) { held = true; break; }
+                            }
+                            if (!held) floating++;
+                        }
                     }
                 }
             }

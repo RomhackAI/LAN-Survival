@@ -108,7 +108,7 @@ def main():
         check(painted('logoCanvas'), "the wordmark is painted as pixel letters")
         check("!!document.querySelector('#titleScreen .titleSky') && document.querySelectorAll('#titleScreen .cloud').length >= 4", "the title has its landscape and drifting clouds")
         check("(document.querySelector('link[rel=\"icon\"]') || {}).href.startsWith('data:image/svg+xml')", "the favicon is an inline data URI")
-        check("[...document.querySelectorAll('#titleScreen .titleFloaters img')].filter((i) => i.getAttribute('src') && i.naturalWidth === 16).length === 6", "the things floating round the wordmark carry the game's own item icons")
+        check("[...document.querySelectorAll('#titleScreen .titleFloaters img')].filter((i, k) => { const n = ['grass', 'torch', 'crafting_table', 'iron_pickaxe', 'diamond', 'apple'][k]; return i.getAttribute('src') === itemIconURL(n) && i.naturalWidth === itemIconCanvas(n).width; }).length === 6", "the things floating round the wordmark carry the game's own item icons")
         check("['worldName', 'worldSeed', 'worldMode', 'worldDifficulty', 'btnNewWorld', 'btnSettings', 'btnControls', 'difficultyBlurb', 'titleWorlds'].every((id) => document.getElementById(id))", "the title keeps every control")
 
         # ---- a world

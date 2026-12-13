@@ -262,41 +262,65 @@ and the death marker) — multiple named worlds on the title screen, each listed
 mode and difficulty, and back among the animals the moment it loads.
 
 **Tech** — vanilla JS + Three.js (vendored), custom chunk mesher with per-vertex AO,
-BFS light engine + a dynamic held-light in the terrain shader, gradient sky dome shader,
-DDA raycasting, swept-AABB voxel physics, MSAA antialiasing with mipmapped anisotropic
-textures, biome-tinted grass and leaves, wind sway on plants, ambient flame and smoke
-particles, procedural 16×16 pixel-art texture atlas, procedural WebAudio sound effects.
-~60 FPS at 6-chunk render distance.
+BFS light engine + a dynamic held-light in the terrain shader, DDA raycasting, swept-AABB
+voxel physics, MSAA antialiasing with mipmapped anisotropic textures, procedural WebAudio
+sound effects. ~60 FPS at 6-chunk render distance.
+
+**The look is generated too** — nothing is downloaded: every tile, icon and skin is painted
+in JavaScript when the page opens (155 block tiles of 16×16 px in about 15 ms, all 282 item
+icons of 32×32 px in about 40 ms).
+- *Sky and light* — a painted dome: a glow round the sun, the Earth's shadow at dusk, a moon
+with craters, stars and a Milky Way, two decks of drifting clouds that thicken into
+weather, lightning that lights the whole scene, fog in the colour of the hour. The light on
+the ground turns with the sun while faces keep their classic shade; torches, lava and
+lanterns burn warm. Water is shaded, not tinted (ripples, a reflected sky, sun sparkles, a
+foamy waterline, light nets on the bed), lava heaves between dark crust and hot hearts, and
+rain darkens and polishes whatever the sky reaches.
+- *Blocks* — one painter's system for the whole atlas: rounded cobblestones with one-pixel
+joints, bark in ridged strips, log ends with rings, planks with joints and nails, leaves as
+lit clumps, ores with a habit per mineral, bevelled bricks and gem-cut metal blocks.
+- *Items* — icons drawn from one kit: a 2 px outline, a material ramp, bevelled tool heads
+with a glint on the edge, armour with rivets, block items as little cubes.
+- *Creatures* — all 18 species built from skinned parts with idle, walk, run, attack, hurt
+and death poses; villagers in the robe of their trade. The player model is repainted, and
+the first-person hand is a sleeve, a forearm and a fist that closes over what it holds.
+- *Interface* — one brass-on-ink design across the HUD and every screen: compass bar,
+goal card, hotbar, tooltips, containers, the recipe book, the advancements screen and the
+title screen.
 
 ## Project layout
 
 ```
 LAN-Survival/
 ├── index.html              the game (loads the scripts below in order)
-├── css/style.css           HUD, inventory & menu styling
+├── css/style.css           design tokens, the HUD, every screen, the title screen
 ├── js/
 │   ├── three.min.js        vendored Three.js r159 (no CDN, works offline)
 │   ├── rng.js              seeded PRNG + value noise / FBM / ridged noise
 │   ├── blocks.js           block registry (~155 blocks: shapes, hardness, drops, light)
-│   ├── textures.js         procedural texture atlas, item icons, crack stages, sky
-│   ├── items.js            item registry (~280 items: tools, armor, food, materials)
+│   ├── textures.js         procedural texture atlas (the painter's kit + every block tile), crack stages
+│   ├── items.js            item registry (~280 items) + every item icon, painted from one icon kit
 │   ├── worldgen.js         biomes, terrain, caves, the deepslate layer, ores, trees, dungeons, villages
 │   ├── structures.js       generated structures: pyramids, igloos, outposts, ruined portals,
 │   │                       mineshafts, strongholds (planned per region, applied per chunk)
 │   ├── world.js            chunks, sky+block light BFS, edits, block entities,
 │   │                       raycast, swept-AABB physics, furnace/crop/fluid/plate ticking
-│   ├── mesher.js           chunk meshing (face culling, AO, custom shapes) + shaders
+│   ├── mesher.js           chunk meshing (face culling, AO, custom shapes) + the terrain,
+│   │                       water and lava shaders
 │   ├── crafting.js         recipes (shaped/shapeless), smelting, inventory model
 │   ├── player.js           FPV controller + survival stats
-│   ├── mobs.js             mob models (boxy), AI, spawning, taming; villagers, pillagers, cave spiders
+│   ├── mobs.js             mobs in painted skins (18 species, each part a skinned box), AI, spawning,
+│   │                       taming; villagers, pillagers, cave spiders
 │   ├── drops.js            item entities (pop, bob, magnet)
 │   ├── projectiles.js      arrows, snowballs, eggs, eyes of ender, TNT, fishing bobber
-│   ├── effects.js          particles, explosions
-│   ├── daynight.js         sky, sun/moon/stars, clouds, fog
+│   ├── effects.js          particles (smoke, embers, chips, rain, snow, splashes), explosions
+│   ├── daynight.js         sky dome, sun, moon, stars, two cloud decks, lightning, fog; tells
+│   │                       the shaders where the light stands and what colour it is
 │   ├── sfx.js              procedural WebAudio sounds
 │   ├── save.js             IndexedDB world persistence
 │   ├── ui.js               HUD + every screen (inventory, crafting, furnace, chest,
-│   │                       creative, sign, pause, death, title, settings)
+│   │                       creative, sign, pause, death, title, settings); paints the title
+│   │                       screen's wordmark and hangs the game's own icons round it
 │   ├── gameplay.js         difficulty levels, recipe book, advancements, compass & waypoints,
 │   │                       the advancements and how-to-play screens
 │   └── main.js             game loop, input, mining/placing logic, cameras
@@ -307,7 +331,14 @@ LAN-Survival/
 │   ├── smoke_test.py       headless-Firefox integration test (real browser)
 │   ├── village_test.py      villages: plans, blocks, doors, paths, villagers, trading
 │   ├── structure_test.py    deepslate, lava and every structure: traps, guards, eye of ender
-│   └── playability_test.py  controls, recipe book, advancements, compass, difficulty, pacing
+│   ├── playability_test.py  controls, recipe book, advancements, compass, difficulty, pacing
+│   ├── looks_blocks_test.py, looks_items_test.py, looks_interface_test.py
+│   │                       the generated looks: tile order and determinism, every icon, the
+│   │                       design tokens and every screen's layout
+│   ├── run_suites.sh        all of the above in turn, each on its own port (about half an hour)
+│   ├── visual_probe.py      a photo rig: reproducible pictures of the atlas, block walls, terrain,
+│   │                       mobs, the player, structures, every screen and the sky
+│   └── docs_shots.py        retakes every picture the README shows, from fixed scenes
 ├── worker.js, wrangler.jsonc, lobby.js   Cloudflare Worker: static hosting + a
 │                                         server-browser API reserved for multiplayer
 └── public/                 deployable copy (tools/publish_website.sh)
@@ -352,9 +383,24 @@ python3 tools/structure_test.py [--seed=1]
 # behind (about 2 minutes; add --page=websurvival.html to test the single-file build)
 python3 tools/playability_test.py [--seed=4242]
 
+# the generated looks: tile order and determinism, cutouts and the torch layout, every item icon
+# painted and cached deterministically, block icons that match their tiles, the design tokens,
+# the HUD pieces and that every screen opens with its controls inside the panel
+python3 tools/looks_blocks_test.py && python3 tools/looks_items_test.py && python3 tools/looks_interface_test.py
+
+# or all of the above in turn, each on its own port (about half an hour)
+WS_TEST_PORT=8970 tools/run_suites.sh            # or name suites: tools/run_suites.sh smoke village
+
 # syntax check everything
 for f in js/*.js; do node --check $f; done
 ```
+
+When the look changes, look at it: `python3 tools/visual_probe.py <part>` boots the game in
+headless Firefox and takes reproducible pictures of that part of it (`atlas`, `blocks`,
+`terrain`, `mobs`, `player`, `structures`, `ui`, `sky`; into `/tmp/opencode/shots` unless
+`--out=` says otherwise), waiting for the chunk meshes to settle first.
+`WS_TEST_PORT=8950 python3 tools/docs_shots.py` then retakes every picture this README shows,
+from the same fixed scenes every time, straight into `docs/`.
 
 ## Ideas for the next steps
 

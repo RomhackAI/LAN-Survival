@@ -388,50 +388,80 @@ class Game {
 	buildPlayerModel() {
 		if (this.playerModel) { this.scene.add(this.playerModel); return; }
 		const g = new THREE.Group();
-		// The player wears what everything else that walks wears: a painted skin - hair and a
-		// face, a teal shirt with rolled-up sleeves, trousers and shoes - every face of every
-		// part shaded by its direction (see the skin kit in mobs.js).
-		const SKINC = 0xd9a97a, HAIR = 0x3b2a1e, SHIRT = 0x0f9d9a, PANTS = 0x353a86, SHOE = 0x26262c;
-		const hairRows = (F, s, n) => { for (let y = 0; y < n; y++) for (let x = 0; x < F.W; x++) F.px(x, y, tintc(rgbOf(HAIR), 0.86 + hash01(x, y, s) * 0.26)); };
+		// The player wears what everything else that walks wears: a painted skin (see the skin kit in
+		// mobs.js) - brown hair parted on one side, blue eyes with a glint in them, a teal shirt with
+		// its collar and folds, a belt, navy trousers with creases, shoes with laces - every face
+		// shaded by its direction and into the round.
+		const SKINC = 0xdcae82, HAIR = 0x3a2820, SHIRT = 0x0f9d9a, PANTS = 0x3a4288, SHOE = 0x26262c;
+		const hairPx = (F, s, x, y, k = 1) => F.px(x, y, tone(HAIR, k * (0.84 + hash01(x, y, s) * 0.3)));
+		const hairRows = (F, s, n) => { for (let y = 0; y < n; y++) for (let x = 0; x < F.W; x++) hairPx(F, s, x, y); };
+		const fold = (F, x, y, len, k) => { for (let i = 0; i < len; i++) F.shade(x + (i >> 1), y + i, k); };
+		const shirt = (F, s) => { for (let y = 0; y < F.H; y++) for (let x = 0; x < F.W; x++) F.px(x, y, tone(SHIRT, 0.95 + hash01(x, y, s) * 0.09)); };
+		// the sleeve of the short shirt comes halfway down the arm, turned up once
 		const sleeve = (F, s) => {
-			for (let y = 0; y < 9; y++) for (let x = 0; x < F.W; x++) F.px(x, y, tintc(rgbOf(SHIRT), 0.94 + hash01(x, y, s) * 0.1));
-			F.hline(8, 0, F.W - 1, tintc(rgbOf(SHIRT), 0.78));   // the hem
+			for (let y = 0; y < 7; y++) for (let x = 0; x < F.W; x++) F.px(x, y, tone(SHIRT, 0.95 + hash01(x, y, s) * 0.09));
+			for (let x = 0; x < F.W; x++) { F.px(x, 7, tone(SHIRT, 1.16)); F.px(x, 8, tone(SHIRT, 0.8)); }
 		};
-		// on the left side of the head the face is at the left edge of the skin, on the right side at the right edge
-		const head = mkPart(g, 0.48, 0.48, 0.48, hide('player-head', SKINC, { cell: 6, dark: 0.95, light: 1.04, jitter: 0.02, detail: {
+		const shoe = SOCK(SHOE, 3);
+		// the head stands on its neck, and turns from there
+		const head = mkMesh(g, [{ w: 0.5, h: 0.5, d: 0.5, skin: hide('player-head', SKINC, { cell: 6, dark: 0.96, light: 1.03, jitter: 0.015, detail: {
 			front: (F, s) => {
-				for (let x = 0; x < F.W; x++) { const n = x < F.W / 2 ? 3 : 2; for (let y = 0; y < n; y++) F.px(x, y, tintc(rgbOf(HAIR), 0.86 + hash01(x, y, s) * 0.26)); }   // parted hair
-				F.rect(2, 5, 1, 2, 0xf6f6f2); F.rect(3, 5, 1, 2, 0x2f5490);          // eyes: white, iris
-				F.rect(8, 5, 1, 2, 0x2f5490); F.rect(9, 5, 1, 2, 0xf6f6f2);
-				F.rect(5, 7, 2, 2, tintc(rgbOf(SKINC), 0.84));                          // the nose
-				F.rect(4, 10, 4, 1, tintc(rgbOf(SKINC), 0.64));                          // the mouth
+				// hair parted on the left: a sweep over the brow, a short sideburn on each temple
+				for (let x = 0; x < F.W; x++) { const n = x < 8 ? 3 : 2; for (let y = 0; y < n; y++) hairPx(F, s, x, y); }
+				F.px(0, 3, HAIR); F.px(0, 4, HAIR); F.px(F.W - 1, 3, HAIR);
+				F.rect(2, 3, 3, 1, 0x2c1c14); F.rect(7, 3, 3, 1, 0x2c1c14);                       // brows
+				eyes(F, 4, 4, 0x3a78b8, { dark: 0x0c1420 });
+				F.rect(5, 6, 2, 1, tone(SKINC, 0.95)); F.rect(5, 7, 2, 1, tone(SKINC, 0.86));       // the nose
+				mouth(F, 9, 4, 7, 0x8a4a40);
+				F.px(3, 8, tone(SKINC, 0.82)); F.px(8, 8, tone(SKINC, 0.82));                     // the corners of a smile
+				F.px(1, 7, tone(SKINC, 1.06)); F.px(F.W - 2, 7, tone(SKINC, 1.06));
 			},
-			back: (F, s) => hairRows(F, s, 8),
-			left: (F, s) => { hairRows(F, s, 4); F.vline(0, 4, 6, HAIR); },
-			right: (F, s) => { hairRows(F, s, 4); F.vline(F.W - 1, 4, 6, HAIR); },
-			top: (F, s) => { for (let y = 0; y < F.H; y++) for (let x = 0; x < F.W; x++) F.px(x, y, tintc(rgbOf(HAIR), 0.8 + hash01(x, y, s) * 0.3)); F.vline(Math.round(F.W / 2), 0, F.H - 1, tintc(rgbOf(HAIR), 1.25)); },
-			bottom: (F) => F.fill(tintc(rgbOf(SKINC), 0.8)),
-		} }), 0, 1.78, 0);
-		const body = mkPart(g, 0.52, 0.72, 0.3, hide('player-body', SHIRT, { cell: 5, dark: 0.92, light: 1.06, jitter: 0.03, detail: {
+			back: (F, s) => { hairRows(F, s, 7); F.rect(0, 5, 3, 2, SKINC); F.rect(F.W - 3, 5, 3, 2, SKINC); },   // short over the nape
+			left: (F, s) => { hairRows(F, s, 4); F.rect(0, 4, 1, 3, HAIR); },                     // the sideburns are at the front edges
+			right: (F, s) => { hairRows(F, s, 4); F.rect(F.W - 1, 4, 1, 3, HAIR); },
+			top: (F, s) => { hairRows(F, s, F.H); F.vline(8, 0, F.H - 1, tone(HAIR, 1.3)); for (let y = 1; y < F.H; y += 2) fold(F, 2, y, 3, 1.14); },
+			bottom: (F) => F.fill(tone(SKINC, 0.8)),
+		} }), y: 0.25 }], 0, 1.5, 0);
+		const body = mkPart(g, 0.5, 0.74, 0.28, hide('player-body', SHIRT, { cell: 5, dark: 0.95, light: 1.04, jitter: 0.02, detail: {
 			front: (F) => {
-				F.rect(4, 0, 4, 1, SKINC);                                      // the neck, above the collar
-				F.hline(1, 3, 8, tintc(rgbOf(SHIRT), 0.8));
-				F.rect(Math.round(F.W / 2) - 1, 4, 1, 3, tintc(rgbOf(SHIRT), 1.12));   // folds in the cloth
-				F.rect(2, 9, 3, 1, tintc(rgbOf(SHIRT), 1.08));
-				F.rect(0, F.H - 2, F.W, 2, tintc(rgbOf(PANTS), 0.9));              // the belt
+				F.rect(5, 0, 2, 1, SKINC); F.px(4, 1, SKINC); F.px(7, 1, SKINC);                   // the neck in an open collar
+				F.hline(1, 2, 4, tone(SHIRT, 0.78)); F.hline(1, 7, 9, tone(SHIRT, 0.78)); F.hline(2, 0, 3, tone(SHIRT, 0.86)); F.hline(2, 8, 11, tone(SHIRT, 0.86));
+				fold(F, 3, 5, 4, 1.1); fold(F, 8, 6, 4, 1.1); fold(F, 5, 9, 4, 0.92); fold(F, 1, 10, 4, 0.92);   // folds in the cloth
+				F.rect(0, F.H - 3, F.W, 3, 0x3a2a20); F.rect(5, F.H - 3, 2, 2, 0xc8c8d0);         // the belt and its buckle
 			},
-			back: (F) => F.rect(0, F.H - 2, F.W, 2, tintc(rgbOf(PANTS), 0.9)),
-			bottom: (F) => F.fill(tintc(rgbOf(PANTS), 0.8)),
-		} }), 0, 1.14, 0);
-		const armSkin = hide('player-arm', SKINC, { cell: 4, dark: 0.94, light: 1.05, jitter: 0.03, detail: {
-			front: sleeve, back: sleeve, left: sleeve, right: sleeve,
-			top: (F, s) => { for (let y = 0; y < F.H; y++) for (let x = 0; x < F.W; x++) F.px(x, y, tintc(rgbOf(SHIRT), 0.9 + hash01(x, y, s) * 0.14)); },
-			bottom: (F) => F.fill(tintc(rgbOf(SKINC), 0.85)),                       // the hand
+			back: (F) => { F.hline(2, 0, F.W - 1, tone(SHIRT, 0.86)); fold(F, 3, 5, 5, 1.08); fold(F, 8, 8, 4, 0.92); F.rect(0, F.H - 3, F.W, 3, 0x3a2a20); },
+			left: (F) => { fold(F, 2, 5, 4, 1.06); F.rect(0, F.H - 3, F.W, 3, 0x34261c); },
+			right: (F) => { fold(F, 2, 7, 4, 0.94); F.rect(0, F.H - 3, F.W, 3, 0x34261c); },
+			bottom: (F) => F.fill(tone(PANTS, 0.8)),
+		} }), 0, 1.11, 0);
+		const armSkin = hide('player-arm', SKINC, { cell: 4, dark: 0.95, light: 1.04, jitter: 0.02, detail: {
+			front: (F, s) => { sleeve(F, s); for (let x = 1; x < F.W - 1; x += 2) F.px(x, F.H - 3, tone(SKINC, 0.86)); },   // knuckles
+			back: sleeve, left: sleeve, right: sleeve,
+			top: (F, s) => { for (let y = 0; y < F.H; y++) for (let x = 0; x < F.W; x++) F.px(x, y, tone(SHIRT, 0.88 + hash01(x, y, s) * 0.14)); },
+			bottom: (F) => F.fill(tone(SKINC, 0.84)),                                                // the palm
 		} });
-		const legSkin = hide('player-leg', PANTS, { cell: 4, dark: 0.9, light: 1.08, jitter: 0.03, detail: Object.assign({ bottom: (F) => F.fill(SHOE) }, SOCK(SHOE, 3)) });
-		const legs = [mkPart(g, 0.24, 0.78, 0.24, legSkin, -0.13, 0.78, 0, true), mkPart(g, 0.24, 0.78, 0.24, legSkin, 0.13, 0.78, 0, true)];
-		const arms = [mkPart(g, 0.2, 0.72, 0.2, armSkin, -0.36, 1.44, 0, true), mkPart(g, 0.2, 0.72, 0.2, armSkin, 0.36, 1.44, 0, true)];
+		const legSkin = hide('player-leg', PANTS, { cell: 4, dark: 0.94, light: 1.05, jitter: 0.02, detail: {
+			front: (F) => { F.vline(Math.round(F.W / 2), 0, F.H - 6, tone(PANTS, 1.08)); F.rect(0, F.H - 5, F.W, 2, tone(PANTS, 0.84)); shoe.front(F); F.px(2, F.H - 2, 0xd8d8d8); F.px(F.W - 3, F.H - 2, 0xd8d8d8); },   // a crease, the cuff, laces
+			back: (F) => { F.rect(0, F.H - 5, F.W, 2, tone(PANTS, 0.84)); shoe.back(F); },
+			left: (F) => { shoe.left(F); F.vline(1, 0, F.H - 6, tone(PANTS, 1.06)); },
+			right: (F) => { shoe.right(F); F.vline(F.W - 2, 0, F.H - 6, tone(PANTS, 1.06)); },
+			bottom: (F) => F.fill(0x141418),
+		} });
+		const legs = [], arms = [];
+		for (const x of [-0.13, 0.13]) legs.push(mkMesh(g, [{ w: 0.24, h: 0.78, d: 0.24, skin: legSkin, y: -0.39 }], x, 0.78, 0));
+		for (const x of [-0.35, 0.35]) arms.push(mkMesh(g, [{ w: 0.2, h: 0.72, d: 0.2, skin: armSkin, y: -0.36 }], x, 1.44, 0));
+		// the first-person hand wears the same shirt and skin
+		const bare = hide('player-forearm', SKINC, { cell: 4, dark: 0.95, light: 1.04, jitter: 0.02, detail: {
+			front: (F, s) => { for (let x = 1; x < F.W - 1; x += 2) F.px(x, 3, tone(SKINC, 0.9)); },     // the veins and sinews of the back of a hand
+			bottom: (F) => F.fill(tone(SKINC, 0.86)),
+		} });
+		this.playerSkins = { sleeve: hide('player-sleeve', SHIRT, { cell: 4, dark: 0.94, light: 1.05, jitter: 0.02, detail: {
+			front: (F, s) => { shirt(F, s); F.hline(F.H - 2, 0, F.W - 1, tone(SHIRT, 1.14)); F.hline(F.H - 1, 0, F.W - 1, tone(SHIRT, 0.78)); fold(F, 1, 3, 3, 1.08); },
+			back: shirt, left: shirt, right: shirt,
+			top: (F, s) => { for (let y = 0; y < F.H; y++) for (let x = 0; x < F.W; x++) F.px(x, y, tone(SHIRT, 0.84 + hash01(x, y, s) * 0.14)); },
+		} }), bare };
 		this.playerModel = g;
+		this.playerModel.rotation.order = 'YXZ';                  // it leans forward about its own sideways axis, whichever way it faces
 		this.playerModelParts = { legs, arms, head };
 		this.playerModelMats = [];
 		g.traverse((o) => { if (o.material) this.playerModelMats.push(o.material); });
@@ -1298,14 +1328,24 @@ class Game {
 				const b = p.body;
 				this.playerModel.position.set(b.pos.x, b.pos.y, b.pos.z);
 				this.playerModel.rotation.y = p.yaw;
-				const hSpeed = Math.hypot(b.vel.x, b.vel.z);
-				const swing = Math.sin(p.bob * 3.1) * 0.75 * Math.min(1, hSpeed / 4);
+				// the stride follows the distance walked and eases in and out with the speed: legs and
+				// arms swing against each other, arms a little out from the body
+				const hSpeed = Math.hypot(b.vel.x, b.vel.z), t = performance.now() / 1000;
+				this._pmPhase = (this._pmPhase || 0) + dt * hSpeed * 6.4;
+				this._pmStride = (this._pmStride || 0) + (Math.min(1, hSpeed / 3.2) - (this._pmStride || 0)) * Math.min(1, dt * 8);
+				const swing = Math.sin(this._pmPhase) * 0.8 * this._pmStride;
+				const air = !b.onGround && !p.flying, swim = b.inWater, sneak = this.input.sneak && !p.flying && !air;
 				const { legs, arms, head } = this.playerModelParts;
 				for (let i = 0; i < 2; i++) {
-					legs[i].rotation.x = i === 0 ? swing : -swing;
-					arms[i].rotation.x = i === 0 ? -swing * 0.8 : swing * 0.8;
+					const s = i === 0 ? swing : -swing, kick = swim ? Math.sin(t * 7 + i * 3.1) * 0.5 : 0;
+					legs[i].rotation.x = s + (air ? 0.22 : 0) + (swim ? 0.3 + kick : 0);
+					arms[i].rotation.x = -s * 0.85 + (sneak ? 0.4 : 0) - (air ? 0.55 : 0) - (swim ? 1.1 - kick : 0);
+					arms[i].rotation.z = (i === 0 ? -1 : 1) * (0.045 + Math.sin(t * 1.5) * 0.012 + (air ? 0.3 : 0) + (swim ? 0.25 : 0) + (sneak ? 0.14 : 0));
 				}
-				head.rotation.x = -p.pitch * 0.6;
+				// the head follows the view; sneaking, sprinting or swimming leans the figure forward
+				head.rotation.x = -p.pitch;
+				this.playerModel.rotation.x = (sneak ? -0.32 : 0) + (p.sprinting ? -0.1 : 0) + (swim ? -0.55 : 0);
+				this.playerModel.position.y += (sneak ? -0.2 : 0) + Math.abs(Math.sin(this._pmPhase)) * 0.03 * this._pmStride;
 				// the model stands in the same light as everything else: darker in the evening, in shade and underground
 				this._pmLightT -= dt;
 				if (this._pmLightT <= 0 && this.playerModelMats) {
@@ -1326,88 +1366,197 @@ class Game {
 	}
 
 	updateHeldView(dt) {
-		const stack = this.player.heldStack();
+		const p = this.player;
+		const stack = p.heldStack();
 		const id = stack ? stack.id : null;
+		// The hand is a small rig hanging from the camera. Its root is the fist; an arm runs back from
+		// the fist to a shoulder below the bottom right corner of the view; whatever is held hangs on
+		// to the fist. The whole rig is drawn over the world (no depth test, after everything else)
+		// and takes the light of the place it is in.
+		if (!this.handRoot) {
+			const root = this.handRoot = new THREE.Group(), S = this.playerSkins;
+			this.heldGroup.add(root);
+			// the arm: a teal sleeve, then the bare forearm. The fist is a part of its own, drawn after
+			// whatever is held, so that it closes over the handle
+			root.add(this.handArm = mkMesh(root, [{ w: 0.112, h: 0.27, d: 0.112, skin: S.sleeve, y: -0.135 }, { w: 0.092, h: 0.10, d: 0.092, skin: S.bare, y: -0.32 }], 0, 0.37, 0, true));
+			root.add(this.handFist = mkMesh(root, [{ w: 0.118, h: 0.105, d: 0.108, skin: S.bare, y: -0.006 }, { w: 0.04, h: 0.052, d: 0.048, skin: S.bare, x: -0.038, y: 0.044, z: 0.042 }], 0, 0, 0));
+			root.add(this.handItem = new THREE.Group());
+			for (const m of [this.handArm, this.handFist]) { setTint(m.material, 0xffffff); m.material.depthTest = false; }
+			this.handArm.renderOrder = 10;
+			this.handFist.renderOrder = 12;
+			// where the hand rests and which way the arm runs, in the camera's frame: the fist sits in
+			// the lower right corner, the sleeve leaves the frame behind it
+			const R = this.handRest = { at: new THREE.Vector3(0.41, -0.39, -0.70), dir: new THREE.Vector3(0.52, -0.56, 0.58).normalize(), size: 0.86 };
+			root.scale.setScalar(R.size);
+			root.position.copy(R.at);
+			root.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), R.dir);
+			this.handRestQuat = root.quaternion.clone();
+			root.updateMatrix();
+			this.handRestMatrix = root.matrix.clone();
+			this.handScratch = { q: new THREE.Quaternion(), e: new THREE.Euler(), m: new THREE.Matrix4() };
+			this._heldGeo = new Map();
+		}
+		const root = this.handRoot, R = this.handRest;
 		if (id !== this.lastHeld) {
 			this.lastHeld = id;
-			this.heldGroup.clear();
+			this.equipT = 0;                      // the new item rises into the view
+			const holder = this.handItem;
+			holder.clear();
+			const mats = this.handMats = [this.handArm.material, this.handFist.material];
+			// a thing built in the camera's frame (where the hand rests) is hung on the fist where it stands
+			const hang = (thing, order, glow) => {
+				const K = this.handScratch;
+				thing.updateMatrix();
+				K.m.copy(this.handRestMatrix).invert().multiply(thing.matrix);
+				K.m.decompose(thing.position, thing.quaternion, thing.scale);
+				thing.traverse((o) => {
+					if (!o.isMesh) return;
+					o.renderOrder = order;
+					o.material.depthTest = false;
+					if (!o.material.userData.base) setTint(o.material, 0xffffff);
+					if (glow) o.material.userData.glow = true;
+					mats.push(o.material);
+				});
+				holder.add(thing);
+			};
 			if (id) {
 				const def = item(id);
-				let mesh = null;
-				if (def.place && B.map[def.place] && ['cube', 'liquid', 'slab', 'chest', 'cactus'].includes(B.map[def.place].shape)) {
-					mesh = Mesher.makeBlockMesh(blkId(def.place));
-					mesh.scale.set(0.26, 0.26, 0.26);
-					mesh.rotation.y = 0.6;
+				const place = def && def.place && B.map[def.place];
+				if (id === 'torch') {
+					// a real torch: a stick the fist holds low, coal at its top, a flame that keeps its light
+					const stick = new THREE.Group();
+					mkMesh(stick, [{ w: 0.042, h: 0.26, d: 0.042, skin: hide('held-torch', 0x8a6234, { cell: 2, dark: 0.88, light: 1.06, detail: { front: (F) => F.rect(0, 0, F.W, 3, 0x2a2420), top: () => {}, bottom: (F) => F.fill(0x5a4024) } }), y: 0.13 }], 0, 0, 0);
+					mkMesh(stick, [{ w: 0.055, h: 0.06, d: 0.055, skin: hide('held-torch-flame', 0xffc040, { form: 0, detail: { top: (F) => F.fill(0xfff0b0), bottom: () => {} } }), y: 0.29 }], 0, 0, 0);
+					stick.position.set(R.at.x - 0.005, R.at.y - 0.06, R.at.z + 0.02);
+					stick.rotation.set(-0.06, 0.3, 0.06);
+					hang(stick, 11, false);
+					const flame = stick.children[1];
+					flame.material.userData.glow = true;          // it is a light of its own: the dark does not dim it
+				} else if (place && ['cube', 'liquid', 'slab', 'chest', 'cactus'].includes(place.shape)) {
+					// a block: a cube turned to show three faces, resting over the fist
+					const mesh = Mesher.makeBlockMesh(blkId(def.place));
+					if (mesh) {
+						mesh.scale.setScalar(0.22);
+						mesh.position.set(R.at.x - 0.02, R.at.y + 0.10, R.at.z - 0.05);
+						mesh.rotation.set(0.1, Math.PI / 4 + 0.15, 0.04);
+						hang(mesh, 11, false);
+					}
 				} else {
-					const tex = itemIconTexture(id);
-					if (tex) {
-						mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 0.38), new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.1, side: THREE.DoubleSide }));
-						mesh.rotation.y = -0.5;
-						mesh.rotation.z = 0.3;
+					// anything else: its icon, given depth - every pixel of the picture a tile, with walls
+					// where it meets an empty one - so that a tool has a handle you can see the side of
+					const cv = itemIconCanvas(id);
+					let geo = cv && this._heldGeo.get(id);
+					if (cv && geo === undefined) {
+						const N = cv.width, M = cv.height, data = cv.getContext('2d').getImageData(0, 0, N, M).data;
+						const on = (x, y) => x >= 0 && y >= 0 && x < N && y < M && data[(y * N + x) * 4 + 3] > 60;
+						// what the picture holds, and the way it wants to be held. A tool or a weapon is drawn
+						// along the diagonal with its handle at the lower left: turned round (every pixel moved
+						// to its mirror place) the handle comes to the lower right, where the fist is, and
+						// the head points up toward the middle of the view. Anything else stands as drawn,
+						// held from below - a bow in the middle of its belly.
+						let x0 = N, x1 = -1, y0 = M, y1 = -1, uMin = 1e9, uMax = -1e9, tMin = 1e9, tMax = -1e9;
+						let gx = 0, gy = 0, gn = 0;
+						for (let y = 0; y < M; y++) for (let x = 0; x < N; x++) {
+							if (!on(x, y)) continue;
+							x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+							uMin = Math.min(uMin, x + y); uMax = Math.max(uMax, x + y); tMin = Math.min(tMin, x - y); tMax = Math.max(tMax, x - y);
+						}
+						if (x1 < 0) this._heldGeo.set(id, geo = null);          // nothing drawn: nothing held up
+						else {
+							const weapon = /(sword|axe|pickaxe|shovel|hoe)$/.test(id);
+							const turn = weapon && uMax - uMin <= 9 && tMax - tMin >= 14;
+							for (let y = 0; y < M; y++) for (let x = 0; x < N; x++) {
+								if (!on(x, y)) continue;
+								const take = turn ? Math.hypot(x, M - y) < N * 0.45 : id === 'bow' ? y >= M * 0.3 && y <= M * 0.7 && !on(x - 1, y) : y >= y0 + (y1 - y0) * 0.62;
+								if (take) { gx += (turn ? N - 1 - x : x) + 0.5; gy += y + 0.5; gn++; }
+							}
+							if (!gn) { for (let y = 0; y < M; y++) for (let x = 0; x < N; x++) if (on(x, y)) { gx += (turn ? N - 1 - x : x) + 0.5; gy += y + 0.5; gn++; } }
+							// a bow is held by the middle of its belly, so that its limbs stand up and down
+							// out of the fist; everything else is hung from the part the fist closes on
+							const grip = id === 'bow' ? [N / 2, M / 2] : [gx / gn, gy / gn];
+							const px = (x) => (turn ? N - 1 - x : x);
+							const SIZE = (weapon ? 0.30 : id === 'bow' ? 0.38 : 0.24) / Math.max(x1 - x0 + 1, y1 - y0 + 1), T = SIZE * 0.9, e = 0.03;   // a pixel across and nearly that deep; inset so edges do not bleed
+							const pos = [], uvs = [], col = [], idx = [];
+							const vert = (X, Y, Z, u, v, l) => { pos.push(X, Y, Z); uvs.push(u, v); col.push(l, l, l); return pos.length / 3 - 1; };
+							const quad = (a, b, c, d) => { idx.push(a, b, c, a, c, d); };
+							for (let y = 0; y < M; y++) for (let x = 0; x < N; x++) {
+								if (!on(x, y)) continue;
+								const X0 = (px(x) - N / 2) * SIZE, X1 = X0 + SIZE, Y0 = (M / 2 - y - 1) * SIZE, Y1 = Y0 + SIZE;
+								const u0 = (x + e) / N, u1 = (x + 1 - e) / N, v0 = 1 - (y + 1 - e) / M, v1 = 1 - (y + e) / M, um = (x + 0.5) / N, vm = 1 - (y + 0.5) / M;
+								// the front of the tile (toward the camera) and its back
+								let a = vert(X0, Y0, T, u0, v0, 1), b = vert(X1, Y0, T, u1, v0, 1), c = vert(X1, Y1, T, u1, v1, 1), d = vert(X0, Y1, T, u0, v1, 1);
+								quad(a, b, c, d);
+								a = vert(X1, Y0, 0, u1, v0, 0.84); b = vert(X0, Y0, 0, u0, v0, 0.84); c = vert(X0, Y1, 0, u0, v1, 0.84); d = vert(X1, Y1, 0, u1, v1, 0.84);
+								quad(a, b, c, d);
+								// walls where this pixel meets an empty one, lit by the way they face
+								for (const w of [[1, 0, X1, Y0, X1, Y1, 0.8], [-1, 0, X0, Y1, X0, Y0, 0.8], [0, -1, X1, Y1, X0, Y1, 1.0], [0, 1, X0, Y0, X1, Y0, 0.6]]) {
+									if (on(turn ? x - w[0] : x + w[0], y + w[1])) continue;
+									const A = vert(w[2], w[3], T, um, vm, w[6]), B = vert(w[2], w[3], 0, um, vm, w[6]), C = vert(w[4], w[5], 0, um, vm, w[6]), D = vert(w[4], w[5], T, um, vm, w[6]);
+									quad(A, B, C, D);
+								}
+							}
+							geo = new THREE.BufferGeometry();
+							geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+							geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+							geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+							geo.setIndex(idx);
+							geo.userData.grip = [(grip[0] - N / 2) * SIZE, (M / 2 - grip[1]) * SIZE];
+							geo.userData.turn = turn;
+							this._heldGeo.set(id, geo);
+						}
+					}
+					if (geo) {
+						const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: itemIconTexture(id), vertexColors: true }));
+						// the fist closes on the grip; the rest of the icon stands up from it
+						mesh.rotation.set(0.07, geo.userData.turn ? 0.3 : id === 'bow' ? 0.12 : -0.16, id === 'bow' ? 0.4 : geo.userData.turn ? 0.16 : 0.1);   // turned to show the depth of it
+						const v = new THREE.Vector3(-geo.userData.grip[0], -geo.userData.grip[1], 0).applyEuler(mesh.rotation);
+						mesh.position.set(R.at.x + v.x, R.at.y + v.y + 0.01, R.at.z + v.z - 0.02);
+						hang(mesh, 11, false);
 					}
 				}
-				if (mesh) {
-					mesh.position.set(0.44, -0.38, -0.72);
-					mesh.renderOrder = 10;
-					mesh.material.depthTest = false;
-					this.heldGroup.add(mesh);
-					this.heldMesh = mesh;
-				}
-			} else {
-				// bare hand: a forearm rising from the lower right corner, each of its faces
-				// shaded like a block so it reads as an arm rather than a flat orange card
-				const skin = new THREE.Color(0xd8a878);
-				const shade = [0.8, 0.8, 1.0, 0.64, 0.93, 0.93];   // +x -x +y -y +z -z: the order of BoxGeometry's groups
-				const armMats = shade.map((k) => {
-					const m = new THREE.MeshBasicMaterial({ color: skin.clone().multiplyScalar(k) });
-					m.depthTest = false;
-					m.userData.base = skin.clone();
-					m.userData.k = k;
-					return m;
-				});
-				const arm = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.105, 0.4), armMats);
-				arm.renderOrder = 10;
-				arm.userData.pose = { x: 0.47, y: -0.52, z: -0.64 };   // the hand swings about its own corner, not the item's
-				arm.userData.rotX = -1.15;
-				this.heldGroup.add(arm);
-				this.heldMesh = arm;
 			}
 		}
-		// swing animation
-		if (this.swingT < 1) this.swingT += dt * 3.5;
-		const sw = Math.sin(Math.min(1, this.swingT) * Math.PI);
-		// items share one pose at the lower right; the bare hand has a corner of its own
-		const pose = (this.heldMesh && this.heldMesh.userData.pose) || { x: 0.44, y: -0.38, z: -0.72 };
-		if (this.heldMesh) {
-			this.heldMesh.position.set(pose.x - sw * 0.18, pose.y - sw * 0.12, pose.z + sw * 0.1);
-			this.heldMesh.rotation.x = (this.heldMesh.userData.rotX || 0) - sw * 0.9;
+		// --- the pose of the hand: a swing in an arc with a turn in it, a bob with each step and with
+		// the breath, a little hang-back when the view swings round; it rises into view on a change
+		if (this.swingT < 1) this.swingT += dt * 3.6;
+		const s = Math.min(1, this.swingT), arc = Math.sin(s * Math.PI);
+		this.equipT = Math.min(1, this.equipT + dt * 3.2);
+		const eq = (1 - this.equipT) * (1 - this.equipT);
+		const b = p.body, moving = Math.min(1, Math.hypot(b.vel.x, b.vel.z) / 4), t = performance.now() / 1000;
+		let dyaw = p.yaw - (this._handYaw === undefined ? p.yaw : this._handYaw), dpitch = p.pitch - (this._handPitch === undefined ? p.pitch : this._handPitch);
+		dyaw = ((dyaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+		this._handYaw = p.yaw; this._handPitch = p.pitch;
+		const follow = Math.min(1, dt * 9);
+		this._handLagX = (this._handLagX || 0) + (Math.max(-0.07, Math.min(0.07, -(dt > 1e-4 ? dyaw / dt : 0) * 0.016)) - (this._handLagX || 0)) * follow;
+		this._handLagY = (this._handLagY || 0) + (Math.max(-0.05, Math.min(0.05, (dt > 1e-4 ? dpitch / dt : 0) * 0.01)) - (this._handLagY || 0)) * follow;
+		let x = R.at.x - arc * (0.2 + 0.05 * s) + Math.sin(t * 0.9) * 0.004 - Math.sin(p.bob) * 0.012 * moving + this._handLagX;
+		let y = R.at.y - arc * 0.13 - eq * 0.5 + Math.sin(t * 1.5) * 0.006 + Math.abs(Math.sin(p.bob)) * 0.02 * moving + this._handLagY;
+		let z = R.at.z - arc * 0.1 * (1.3 - s);
+		let rx = -arc * 0.85 - eq * 0.9, ry = arc * 0.55, rz = -arc * 0.35;
+		// eating: the hand comes up to the mouth and nibbles; a bow: it draws back toward the eye
+		if (this.eatT > 0) {
+			const k = Math.min(1, this.eatT * 5), nib = Math.abs(Math.sin(this.eatT * 21));
+			x += ((0.17 - x)) * k; y += ((-0.3 - y)) * k; z += ((-0.5 - z) * k) + nib * 0.07;
+			rx += (0.5 - rx) * k * 0.6 + Math.sin(this.eatT * 21) * 0.2; rz += 0.6 * k;
 		}
-		// bow charge
 		if (this.bowCharge >= 0) {
-			this.bowCharge = Math.min(1, this.bowCharge + dt);
-			if (this.heldMesh) this.heldMesh.position.x = pose.x - this.bowCharge * 0.12;
+			const k = Math.min(1, this.bowCharge);
+			x -= k * 0.2; y += k * 0.06; z += k * 0.12; ry -= k * 0.45; rx += k * 0.15;
 		}
-		// eat wobble
-		if (this.eatT > 0 && this.heldMesh) {
-			this.heldMesh.position.x = pose.x - Math.abs(Math.sin(this.eatT * 20)) * 0.1;
-		}
+		root.position.set(x, y, z);
+		root.quaternion.setFromEuler(this.handScratch.e.set(rx, ry, rz)).multiply(this.handRestQuat);
 		// held item brightness follows the world light around you
-		if (this.heldMesh) {
-			const e = this.player.eye();
+		{
+			const e = p.eye();
 			const bx = Math.floor(e.x), by = Math.max(0, Math.floor(e.y)), bz = Math.floor(e.z);
 			const u = Mesher.uniforms();
 			const sky = this.world.getSky(bx, by, bz) / 15 * u.uDay.value;
 			const bl = this.world.getBlockLight(bx, by, bz) / 15;
-			let b = Math.max(0.3, Math.max(sky, bl));
-			const held = this.player.heldStack();
-			if (held && (held.id === 'torch' || held.id === 'lantern')) b = 1.0;
-			// the hand keeps its skin colour and only darkens with the light
-			const mats = Array.isArray(this.heldMesh.material) ? this.heldMesh.material : [this.heldMesh.material];
-			for (const m of mats) {
-				if (!m || !m.color) continue;
-				const base = m.userData.base;
-				if (base) m.color.copy(base).multiplyScalar((m.userData.k || 1) * b);
-				else m.color.setScalar(b);
+			let light = Math.max(0.3, Math.max(sky, bl));
+			if (id === 'torch' || id === 'lantern') light = 1.0;
+			for (const m of this.handMats) {
+				if (m.userData.glow) m.color.copy(m.userData.base);
+				else m.color.copy(m.userData.base).multiplyScalar(light);
 			}
 		}
 	}
